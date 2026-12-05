@@ -38,7 +38,7 @@
     "@google-cloud/firestore": "^9.4.1",
     "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-table": "^9.3.1",
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "@vitejs/plugin-react": "^6.3.0",
     "postcss": "^8.5.33",
     "vite": "^8.3.8"
