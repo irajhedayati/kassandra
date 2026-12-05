@@ -41,6 +41,6 @@
     "@types/node": "^26.6.10",
     "@vitejs/plugin-react": "^6.3.0",
     "postcss": "^8.5.33",
-    "vite": "^8.3.8"
+    "vite": "^8.4.1"
   }
 }
