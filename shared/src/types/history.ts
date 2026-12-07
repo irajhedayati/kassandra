@@ -34,6 +34,12 @@ export interface QueryHistoryEntry {
 /** An entry to record; the repository assigns the id. */
 export type QueryHistoryInput = Omit<QueryHistoryEntry, 'id'>;
 
+/**
+ * Body of `POST /api/history`: one run of the CQL editor. The server records it
+ * for the profile the caller is connected with.
+ */
+export type QueryHistoryRecordRequest = Omit<QueryHistoryInput, 'profile'>;
+
 export interface QueryHistoryListOptions {
   /** Case-insensitive substring of the query text. */
   search?: string;

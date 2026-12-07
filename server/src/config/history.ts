@@ -45,6 +45,24 @@ export function historyLimit(): number {
   return DEFAULT_HISTORY_LIMIT;
 }
 
+/** False when KASSANDRA_HISTORY_VALUES is `false` (or `0`, `no`, `off`): parameters are then recorded without their values. */
+export function historyKeepsValues(): boolean {
+  const raw = process.env.KASSANDRA_HISTORY_VALUES?.trim().toLowerCase();
+  return !raw || !['false', '0', 'no', 'off'].includes(raw);
+}
+
+/** True when two entries ran the same text with the same parameters (names, types and values, in order). */
+export function isSameRun(a: Pick<QueryHistoryEntry, 'query' | 'params'>, b: Pick<QueryHistoryEntry, 'query' | 'params'>): boolean {
+  return (
+    a.query === b.query &&
+    a.params.length === b.params.length &&
+    a.params.every((p, i) => {
+      const q = b.params[i]!;
+      return p.name === q.name && p.type === q.type && p.value === q.value;
+    })
+  );
+}
+
 /** The requested page size, defaulted and clamped to 1..MAX_HISTORY_PAGE_SIZE. */
 export function historyPageSize(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_HISTORY_PAGE_SIZE;

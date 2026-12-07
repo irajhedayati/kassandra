@@ -5,9 +5,11 @@ import {
   decodeCursor,
   DEFAULT_HISTORY_LIMIT,
   encodeCursor,
+  historyKeepsValues,
   historyKey,
   historyLimit,
   historyPageSize,
+  isSameRun,
   likePattern,
   newHistoryEntry,
 } from './history.js';
@@ -101,6 +103,34 @@ describe('order and cursor', () => {
     for (const bad of ['', '!!!', Buffer.from('[1]').toString('base64url'), Buffer.from('["x","y"]').toString('base64url')]) {
       expect(() => decodeCursor(bad), bad).toThrow(expect.objectContaining({ status: 400 }));
     }
+  });
+});
+
+describe('historyKeepsValues', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('keeps values unless KASSANDRA_HISTORY_VALUES turns them off', () => {
+    for (const value of [undefined, '', 'true', '1', 'yes']) {
+      vi.stubEnv('KASSANDRA_HISTORY_VALUES', value);
+      expect(historyKeepsValues(), String(value)).toBe(true);
+    }
+    for (const value of ['false', ' FALSE ', '0', 'no', 'off']) {
+      vi.stubEnv('KASSANDRA_HISTORY_VALUES', value);
+      expect(historyKeepsValues(), value).toBe(false);
+    }
+  });
+});
+
+describe('isSameRun', () => {
+  const run = { query: 'SELECT * FROM t WHERE k = :k', params: [{ name: 'k', type: 'int', value: '1' }] };
+
+  it('compares the exact text and every parameter name, type and value', () => {
+    expect(isSameRun(run, { ...run, params: [{ ...run.params[0]! }] })).toBe(true);
+    expect(isSameRun(run, { ...run, query: run.query.toLowerCase() })).toBe(false);
+    expect(isSameRun(run, { ...run, query: `${run.query} ` })).toBe(false);
+    expect(isSameRun(run, { ...run, params: [{ name: 'k', type: 'bigint', value: '1' }] })).toBe(false);
+    expect(isSameRun(run, { ...run, params: [{ name: 'k', type: 'int', value: '2' }] })).toBe(false);
+    expect(isSameRun(run, { ...run, params: [] })).toBe(false);
   });
 });
 
