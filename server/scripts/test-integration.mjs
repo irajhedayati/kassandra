@@ -55,7 +55,8 @@ const DATABASES = {
     env: { MYSQL_ROOT_PASSWORD: PASSWORD, MYSQL_DATABASE: 'kassandra' },
     url: (port) => `mysql://root:${PASSWORD}@127.0.0.1:${port}/kassandra`,
     async ping(url) {
-      const connection = await mysql.createConnection({ uri: url, connectTimeout: 2000 });
+      // The throwaway container has no TLS; MySQL 8 then needs its RSA key to log in (see sql/dialect.ts).
+      const connection = await mysql.createConnection({ uri: url, connectTimeout: 2000, allowPublicKeyRetrieval: true });
       try {
         await connection.query('SELECT 1');
       } finally {
