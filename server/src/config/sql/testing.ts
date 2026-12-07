@@ -62,7 +62,7 @@ const admins = new Map<SqlDialect, pg.Pool | mysql.Pool>();
 function adminFor(dialect: SqlDialect, url: string): pg.Pool | mysql.Pool {
   let admin = admins.get(dialect);
   if (!admin) {
-    admin = dialect === 'postgres' ? new pg.Pool({ connectionString: url, max: 2 }) : mysql.createPool({ uri: url, connectionLimit: 2 });
+    admin = dialect === 'postgres' ? new pg.Pool({ connectionString: url, max: 2 }) : mysql.createPool({ uri: url, connectionLimit: 2, allowPublicKeyRetrieval: true });
     admins.set(dialect, admin);
   }
   return admin;

@@ -35,6 +35,10 @@ export function createDatabase(c: SqlConnection): Kysely<Database> {
     user: c.username,
     password: c.password,
     ssl: c.ssl ? { rejectUnauthorized: true } : undefined,
+    // MySQL 8's default caching_sha2_password needs the server's RSA key to log in without TLS. mysql2 >= 3.25 no
+    // longer fetches it unless allowed; allow it as before, since such a connection is unencrypted anyway (tick TLS
+    // to avoid both). Over TLS the key is never needed.
+    allowPublicKeyRetrieval: !c.ssl,
     charset: 'utf8mb4',
     connectionLimit: 10,
     connectTimeout: CONNECT_TIMEOUT_MS,

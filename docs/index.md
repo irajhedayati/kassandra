@@ -592,6 +592,10 @@ which is created if it does not exist. For MySQL, the database must already exis
 user needs permission to create tables. Kassandra checks the connection before switching; if it fails, the previous
 storage stays active.
 
+Tick **TLS** whenever the database is reached over a network you do not trust: the configuration holds the connection
+profiles, Cassandra passwords included. Without TLS, MySQL 8 sends Kassandra its public key to log in with
+(`caching_sha2_password`), which someone able to intercept the connection could replace to learn the database password.
+
 For deployments, set `KASSANDRA_STORAGE=postgres` or `mysql` and `KASSANDRA_DB_URL`, for example
 `postgres://user:password@db.example.com:5432/kassandra` or `mysql://user:password@db.example.com:3306/kassandra`, plus
 `KASSANDRA_DB_SCHEMA` for the PostgreSQL schema.
