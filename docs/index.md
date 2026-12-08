@@ -482,6 +482,24 @@ Saved queries are kept in the [configuration storage](#storage-backends) (with J
 
 ![Saving and reopening a query](images/saved-query.gif)
 
+#### History
+
+Every run of the editor is recorded in the history of the connection profile you are connected with, so you can get back
+to a query you ran earlier without saving it. Click **History** (next to **Saved queries**) to see the runs, newest
+first. Each entry shows the first lines of the query, its parameters, when it ran, how long it took, how many statements
+ran, and whether it **Succeeded** (green) or **Failed** / **Partly failed** (red, with the error of the failing
+statement).
+
+- Type in **Search** to show only queries containing that text. Scroll down, or click **Load more**, for older runs.
+- **Open** loads the query into the editor with its parameter types and values. Use the arrow keys to choose an entry
+  and **Enter** to open it; **Esc** closes the list.
+- **Save as query** opens **Save query** with the query and its parameter types filled in.
+- **Delete** removes one entry; **Clear history** removes them all after confirmation. Saved queries are not affected.
+
+Running the same text with the same parameters again moves its entry to the top instead of adding another, and **Next
+page** is not a new run. See [Storage backends](#storage-backends) for how many entries are kept and how to leave
+parameter values out.
+
 #### Copying results
 
 The **Copy** buttons above the results table (**MD**, **CSV**, **TSV**, **JSON**) copy the displayed rows to the
@@ -500,6 +518,7 @@ Press **/** anywhere outside a text field to open the shortcut list; **Esc** clo
 | `Option`/`Alt` + `T`   | Open the table selector (when the browser reserves `T`)     |
 | `Cmd`/`Ctrl` + `Enter` | Execute the statements in the CQL editor                    |
 | `Option`/`Alt` + `D`   | Delete the row open in the details dialog (asks to confirm) |
+| `↑` / `↓`, `Enter`     | Choose a query in **History** and open it in the editor     |
 | `Enter`                | Confirm the open dialog (OK, Create, Save, Delete, Import)  |
 | `Esc`                  | Close the shortcut list                                     |
 

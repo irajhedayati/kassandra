@@ -12,6 +12,7 @@ const SHORTCUTS: { keys: string[]; description: string }[] = [
   { keys: ['⌥ / Alt', 'T'], description: 'Open the table selector (when the browser reserves ⌘/Ctrl+T)' },
   { keys: ['⌘ / Ctrl', 'Enter'], description: 'Execute the query in the CQL editor' },
   { keys: ['⌥ / Alt', 'D'], description: 'Delete the row open in Row detail (asks to confirm)' },
+  { keys: ['↑ / ↓', 'Enter'], description: 'Choose a query in History and open it in the editor' },
   { keys: ['Enter'], description: 'Confirm the open dialog (OK / Create / Save / Delete / Import)' },
   { keys: ['Esc'], description: 'Close this window' },
 ];

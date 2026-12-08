@@ -12,6 +12,7 @@
  *  - Cmd/Ctrl + Enter executes the current query (mirrors legacy
  *    `legacy/src/view/cql_view.py`).
  *  - Format CQL reformats the query in place and upper-cases keywords (nothing is run or saved).
+ *  - History lists earlier runs of this profile; opening one restores its text and parameters.
  *
  * History: each run is recorded once it ends (text, parameters, statement count,
  * outcome, total duration); Next page is not a new run and records nothing.
@@ -37,18 +38,16 @@ import { CqlParams } from './CqlParams.js';
 import { CqlExecutionReport, type StatementRun } from './CqlExecutionReport.js';
 import { SaveQueryDialog } from '../Dialogs/SaveQueryDialog.js';
 import { SavedQueriesDialog } from '../Dialogs/SavedQueriesDialog.js';
+import { HistoryDialog } from '../Dialogs/HistoryDialog.js';
 import { registerCqlCompletionProvider } from './cqlCompletion.js';
 import { useMonacoTheme } from '../../state/appearance.js';
+import { formatDuration } from '../../utils/time.js';
 
 const DEFAULT_PAGE_SIZE = 100;
 
 interface ExecInfo {
   startedAt: Date;
   durationMs: number;
-}
-
-function formatDuration(ms: number): string {
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }
 
 export function CqlEditor() {
@@ -68,6 +67,7 @@ export function CqlEditor() {
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [saveOpen, setSaveOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const queryRef = useRef<string>('');
   const paramsRef = useRef<{ types: Record<string, string>; values: Record<string, string> }>({
     types: {},
@@ -81,14 +81,14 @@ export function CqlEditor() {
 
   useEffect(() => () => completionDisposableRef.current?.dispose(), []);
 
-  // Consume a query pushed from Insert/Update forms: load it into the
-  // editor, expand it if collapsed, and scroll it into view.
+  // Consume a query pushed from Insert/Update forms, saved queries or the
+  // history: load it into the editor, expand it if collapsed, and scroll it into view.
   useEffect(() => {
     if (!pending) return;
     queryRef.current = pending.text;
     setQuery(pending.text);
     setParamTypes(pending.paramTypes ?? {});
-    setParamValues({});
+    setParamValues(pending.paramValues ?? {});
     setCollapsed(false);
     clearPending();
     requestAnimationFrame(() => {
@@ -321,6 +321,14 @@ export function CqlEditor() {
           </button>
           <button
             type="button"
+            onClick={() => setHistoryOpen(true)}
+            title="Queries you ran with this connection profile"
+            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            History
+          </button>
+          <button
+            type="button"
             onClick={onExecute}
             disabled={running}
             className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
@@ -402,6 +410,7 @@ export function CqlEditor() {
         />
       )}
       <SavedQueriesDialog open={manageOpen} onClose={() => setManageOpen(false)} />
+      {historyOpen && <HistoryDialog onClose={() => setHistoryOpen(false)} />}
     </div>
   );
 }
