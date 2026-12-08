@@ -563,9 +563,12 @@ configuration into the new storage if it is empty (clear the **Copy the current 
 empty); a storage that already holds a configuration is used as is. The previous storage is always left in place, so you
 can switch back. PostgreSQL, MySQL, and Firestore can be shared by several Kassandra instances, for example by a team.
 
-Every backend also keeps the query history of each connection profile, and copies it along when you switch. Each
-profile keeps its latest 200 queries; set `KASSANDRA_HISTORY_LIMIT` to keep more or fewer (the oldest are dropped first).
-Deleting a profile deletes its history.
+Every backend also keeps the query history of each connection profile, and copies it along when you switch. Each run of
+the CQL editor is one entry: the editor text, its parameters, how many statements ran, whether they succeeded (or the
+error of the one that failed), and how long the run took. Running the same text with the same parameters again moves
+that entry to the top instead of adding another, and **Next page** adds nothing. Parameter values are recorded too; set
+`KASSANDRA_HISTORY_VALUES=false` to keep only their names and types. Each profile keeps its latest 200 queries; set
+`KASSANDRA_HISTORY_LIMIT` to keep more or fewer (the oldest are dropped first). Deleting a profile deletes its history.
 
 Environment variables fix a setting and disable it on the page; this is the way to configure a deployment. If
 `KASSANDRA_STORAGE` names an unknown backend, the server stops with an error listing the available ones. The choice made

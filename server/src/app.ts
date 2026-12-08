@@ -8,6 +8,7 @@ import { dataRouter } from './routes/data.js';
 import { cqlRouter } from './routes/cql.js';
 import { metadataRouter } from './routes/metadata.js';
 import { savedQueriesRouter } from './routes/savedQueries.js';
+import { historyRouter } from './routes/history.js';
 import { aboutRouter } from './routes/about.js';
 import { setupRouter } from './routes/setup.js';
 import { errorHandler } from './middleware/error.js';
@@ -31,6 +32,7 @@ export function createApp(): Express {
   app.use('/api/cql', cqlRouter);
   app.use('/api/metadata', metadataRouter);
   app.use('/api/saved-queries', savedQueriesRouter);
+  app.use('/api/history', historyRouter);
   app.use('/api/about', aboutRouter);
   app.use('/api/setup', setupRouter);
 

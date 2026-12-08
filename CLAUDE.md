@@ -84,13 +84,17 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `config/history.ts`; query history shared by every backend: the per-profile cap (`KASSANDRA_HISTORY_LIMIT`, default
   200), the order (newest first, ties by descending id), the opaque paging cursor, search, and the `history/<connection>`
   documents of `DocumentRepository`. The relational backends keep it in `query_history` + `query_history_params`.
+  `store.ts#recordHistoryEntry()` is what the route uses: it replaces an earlier run of the same text and parameters
+  (so a re-run moves to the top) and blanks parameter values when `KASSANDRA_HISTORY_VALUES=false`.
 - `config/version.ts`; the running version, version comparison, and stamping storage that has no version (legacy data
   counts as `1.5.0`).
 - `config/migrations/`; one `vX_Y_Z.ts` per config-shape change, registered in `index.ts`; `runMigrations()` runs at
   startup, takes the storage lock, backs everything up to `backups/<version>/` and applies those newer than the stored
   version, in order. Migrations only use `ConfigStorage` (they apply to the file backend; SQLite uses Drizzle migrations). Any change to the config layout must add a migration (see
   CONTRIBUTING.md).
-- `routes/*`; one file per feature (`connection`, `schema`, `data`, `cql`, `metadata`).
+- `routes/*`; one file per feature (`connection`, `schema`, `data`, `cql`, `metadata`, `savedQueries`, `history`, ...).
+  `history` (`/api/history`) works on the connected profile's history; the CQL editor posts one entry when a run ends
+  (not on **Next page**).
 
 ### Client (`client/src/`)
 

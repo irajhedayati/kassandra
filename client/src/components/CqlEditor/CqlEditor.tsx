@@ -13,6 +13,9 @@
  *    `legacy/src/view/cql_view.py`).
  *  - Format CQL reformats the query in place and upper-cases keywords (nothing is run or saved).
  *
+ * History: each run is recorded once it ends (text, parameters, statement count,
+ * outcome, total duration); Next page is not a new run and records nothing.
+ *
  * Owned by the cql lane.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,9 +24,12 @@ import {
   extractParamNames,
   formatCql,
   splitCqlStatements,
+  type QueryHistoryOutcome,
+  type QueryHistoryParam,
   type QueryResponse,
 } from '@kassandra/shared';
 import { execCql } from '../../api/cql.js';
+import { recordHistory } from '../../api/history.js';
 import { describeSuccess } from '../../utils/cqlReport.js';
 import { useCqlDraft } from '../../state/cqlDraft.js';
 import { CqlResults } from './CqlResults.js';
@@ -93,6 +99,12 @@ export function CqlEditor() {
   const updateRun = (pos: number, patch: Partial<StatementRun>) =>
     setRuns((prev) => prev.map((r, i) => (i === pos ? { ...r, ...patch } : r)));
 
+  /** The editor's parameters as they are now, in the order they appear in `text`. */
+  const currentParams = (text: string): QueryHistoryParam[] => {
+    const { types, values } = paramsRef.current;
+    return extractParamNames(text).map((name) => ({ name, type: types[name] ?? 'text', value: values[name] ?? '' }));
+  };
+
   const execStatement = async (text: string, ps: string | null): Promise<QueryResponse> => {
     const { types, values } = paramsRef.current;
     const params = Object.fromEntries(
@@ -114,7 +126,9 @@ export function CqlEditor() {
     setExecInfo(null);
     setNotice(null);
 
-    const statements = splitCqlStatements(queryRef.current);
+    const text = queryRef.current;
+    const params = currentParams(text);
+    const statements = splitCqlStatements(text);
     if (statements.length === 0) {
       setRuns([]);
       setNotice({ kind: 'info', text: 'Empty query' });
@@ -137,12 +151,16 @@ export function CqlEditor() {
     const startedAt = new Date();
     const t0 = performance.now();
     setRuns(statements.map((statement) => ({ statement, status: 'queued' })));
+    let executed = 0;
+    let error: string | null = null;
     try {
       for (let pos = 0; pos < statements.length; pos++) {
         const statement = statements[pos]!;
         updateRun(pos, { status: 'running' });
         const res = await execStatement(statement.text, null);
+        executed = pos + 1;
         if (!res.success) {
+          error = res.message;
           setRuns((prev) =>
             prev.map((r, i) =>
               i === pos
@@ -162,9 +180,23 @@ export function CqlEditor() {
         }
       }
     } finally {
-      setExecInfo({ startedAt, durationMs: performance.now() - t0 });
+      const durationMs = performance.now() - t0;
+      setExecInfo({ startedAt, durationMs });
       runningRef.current = false;
       setRunning(false);
+      // One history entry per run; failing to record it must not disturb the editor.
+      if (executed > 0) {
+        const outcome: QueryHistoryOutcome = error === null ? 'success' : executed > 1 ? 'partial' : 'failed';
+        recordHistory({
+          query: text,
+          params,
+          started_at: startedAt.toISOString(),
+          duration_ms: Math.round(durationMs),
+          statements: executed,
+          outcome,
+          error,
+        }).catch((err) => console.warn('[kassandra] could not record the query in the history:', err));
+      }
     }
   }, []);
 

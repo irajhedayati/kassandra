@@ -17,7 +17,7 @@ import type {
   SavedQueryInput,
   TableMetadataFile,
 } from '@kassandra/shared';
-import { HistoryError } from './history.js';
+import { HistoryError, historyKeepsValues, isSameRun, MAX_HISTORY_PAGE_SIZE } from './history.js';
 import { getRepository } from './registry.js';
 import { SavedQueryError, type TableColumns, type TableRef } from './repository.js';
 import { serialize } from './serial.js';
@@ -121,6 +121,34 @@ export function importSavedQueries(inputs: SavedQueryInput[]): Promise<{ created
 
 export function addHistoryEntry(input: QueryHistoryInput): Promise<QueryHistoryEntry> {
   return serialize(() => getRepository().addHistoryEntry(input));
+}
+
+/**
+ * Record one run of the CQL editor. An earlier run of the same text with the
+ * same parameters is replaced, so re-running a query moves it to the top
+ * instead of duplicating it. Without KASSANDRA_HISTORY_VALUES, parameter values
+ * are blanked first (and runs that differ only in values count as the same).
+ */
+export function recordHistoryEntry(input: QueryHistoryInput): Promise<QueryHistoryEntry> {
+  const entry = historyKeepsValues() ? input : { ...input, params: input.params.map((p) => ({ ...p, value: '' })) };
+  return serialize(async () => {
+    // Checked here too so that a bad entry cannot remove the one it would replace.
+    if (Number.isNaN(Date.parse(entry.started_at))) throw new HistoryError(`Invalid started_at: ${entry.started_at}`, 400);
+    const repository = getRepository();
+    const duplicates: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: QueryHistoryPage = await repository.listHistory(entry.profile, {
+        search: entry.query,
+        cursor,
+        limit: MAX_HISTORY_PAGE_SIZE,
+      });
+      duplicates.push(...page.entries.filter((e) => isSameRun(e, entry)).map((e) => e.id));
+      cursor = page.next_cursor;
+    } while (cursor);
+    for (const id of duplicates) await repository.deleteHistoryEntry(entry.profile, id);
+    return repository.addHistoryEntry(entry);
+  });
 }
 
 export function listHistory(profileName: string, options?: QueryHistoryListOptions): Promise<QueryHistoryPage> {
