@@ -51,6 +51,7 @@ const readBodySchema = z.object({
   pageSize: z.number().int().positive().max(100).default(25),
   pagingState: z.string().nullable().optional(),
   filters: z.array(filterConditionSchema).optional(),
+  withTtlWritetime: z.boolean().optional(),
 });
 
 const insertBodySchema = z.object({
@@ -125,6 +126,7 @@ dataRouter.post(
       pageSize: body.pageSize,
       pagingState: body.pagingState ?? null,
       filters: body.filters ?? [],
+      withTtlWritetime: body.withTtlWritetime ?? false,
     });
   }),
 );

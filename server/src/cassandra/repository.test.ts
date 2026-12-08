@@ -371,3 +371,150 @@ describe('CassandraRepository.readRows', () => {
     expect((opts as { pageState?: Buffer }).pageState).toEqual(Buffer.from('resume-here'));
   });
 });
+
+describe('CassandraRepository.readRows with TTL/WRITETIME', () => {
+  // Keys and the non-frozen set are not eligible; regular, frozen and static columns are.
+  const schema = makeSchema({
+    columns: [
+      { name: 'id', cql_type: 'uuid', kind: 'partition_key', position: 0 },
+      { name: 'at', cql_type: 'timestamp', kind: 'clustering', position: 0 },
+      { name: 'name', cql_type: 'text', kind: 'regular', position: -1 },
+      { name: 'tags', cql_type: 'set<text>', kind: 'regular', position: -1 },
+      { name: 'point', cql_type: 'frozen<list<int>>', kind: 'regular', position: -1 },
+      { name: 'owner', cql_type: 'text', kind: 'static', position: -1 },
+    ],
+  } as Partial<TableSchema>);
+
+  const selectList =
+    '"id", "at", "name", "tags", "point", "owner", ' +
+    'TTL("name") AS "kassandra_ttl_0", WRITETIME("name") AS "kassandra_writetime_0", ' +
+    'TTL("point") AS "kassandra_ttl_1", WRITETIME("point") AS "kassandra_writetime_1", ' +
+    'TTL("owner") AS "kassandra_ttl_2", WRITETIME("owner") AS "kassandra_writetime_2"';
+
+  it('lists every column plus TTL and WRITETIME of the eligible ones', async () => {
+    const client = fakeClient({ rows: [] });
+    const repo = new CassandraRepository(client);
+
+    await repo.readRows(schema, { pageSize: 25, pagingState: null, withTtlWritetime: true });
+
+    const [cql, params] = (client.execute as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(cql).toBe(`SELECT ${selectList} FROM "ks"."people"`);
+    expect(params).toEqual([]);
+  });
+
+  it('keeps filters and paging unchanged', async () => {
+    const client = fakeClient({ rows: [] });
+    const repo = new CassandraRepository(client);
+    const encoded = Buffer.from('resume-here').toString('base64');
+
+    await repo.readRows(schema, {
+      pageSize: 10,
+      pagingState: encoded,
+      filters: [
+        { column: 'name', operator: 'eq', value: 'Ada' },
+        { column: 'owner', operator: 'eq', value: 'me' },
+      ],
+      withTtlWritetime: true,
+    });
+
+    const [cql, params, opts] = (client.execute as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(cql).toBe(
+      `SELECT ${selectList} FROM "ks"."people" WHERE "name" = ? AND "owner" = ? ALLOW FILTERING`,
+    );
+    expect(params).toEqual(['Ada', 'me']);
+    expect(opts).toMatchObject({ prepare: true, fetchSize: 10, pageState: Buffer.from('resume-here') });
+  });
+
+  it('returns the metadata next to each row, not in it', async () => {
+    const client = fakeClient({
+      rows: [
+        {
+          id: ID,
+          at: new Date('2026-01-02T03:04:05.678Z'),
+          name: 'Ada',
+          tags: null,
+          point: [1, 2],
+          owner: null,
+          kassandra_ttl_0: 3600,
+          kassandra_writetime_0: types.Long.fromString('1767323045678123'),
+          kassandra_ttl_1: null,
+          kassandra_writetime_1: types.Long.fromString('1767323045000001'),
+          kassandra_ttl_2: null,
+          kassandra_writetime_2: null,
+        },
+      ],
+      pageState: Buffer.from('next-page'),
+    });
+    const repo = new CassandraRepository(client);
+
+    const result = await repo.readRows(schema, {
+      pageSize: 25,
+      pagingState: null,
+      withTtlWritetime: true,
+    });
+
+    expect(result.rows).toEqual([
+      { id: ID, at: '2026-01-02T03:04:05.678Z', name: 'Ada', tags: null, point: [1, 2], owner: null },
+    ]);
+    expect(result.meta).toEqual([
+      {
+        name: { ttl: 3600, writetime: '1767323045678123' },
+        point: { ttl: null, writetime: '1767323045000001' },
+        owner: { ttl: null, writetime: null },
+      },
+    ]);
+    expect(result.hasMorePages).toBe(true);
+  });
+
+  it('picks aliases that no real column uses', async () => {
+    const client = fakeClient({ rows: [] });
+    const repo = new CassandraRepository(client);
+    const clashing = makeSchema({
+      columns: [
+        { name: 'id', cql_type: 'int', kind: 'partition_key', position: 0 },
+        { name: 'kassandra_ttl_0', cql_type: 'text', kind: 'regular', position: -1 },
+      ],
+    } as Partial<TableSchema>);
+
+    await repo.readRows(clashing, { pageSize: 25, pagingState: null, withTtlWritetime: true });
+
+    const [cql] = (client.execute as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(cql).toBe(
+      'SELECT "id", "kassandra_ttl_0", TTL("kassandra_ttl_0") AS "_kassandra_ttl_0", ' +
+        'WRITETIME("kassandra_ttl_0") AS "_kassandra_writetime_0" FROM "ks"."people"',
+    );
+  });
+
+  it('falls back to SELECT * with empty metadata when no column is eligible', async () => {
+    const client = fakeClient({ rows: [{ id: 1, hits: types.Long.fromNumber(5) }] });
+    const repo = new CassandraRepository(client);
+    const counters = makeSchema({
+      columns: [
+        { name: 'id', cql_type: 'int', kind: 'partition_key', position: 0 },
+        { name: 'hits', cql_type: 'counter', kind: 'regular', position: -1 },
+      ],
+    } as Partial<TableSchema>);
+
+    const result = await repo.readRows(counters, {
+      pageSize: 25,
+      pagingState: null,
+      withTtlWritetime: true,
+    });
+
+    const [cql] = (client.execute as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(cql).toBe('SELECT * FROM "ks"."people"');
+    expect(result.rows).toEqual([{ id: 1, hits: '5' }]);
+    expect(result.meta).toEqual([{}]);
+  });
+
+  it('leaves meta out when the flag is off', async () => {
+    const client = fakeClient({ rows: [{ id: ID, name: 'Ada' }] });
+    const repo = new CassandraRepository(client);
+
+    const result = await repo.readRows(schema, { pageSize: 25, pagingState: null });
+
+    const [cql] = (client.execute as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(cql).toBe('SELECT * FROM "ks"."people"');
+    expect(result).not.toHaveProperty('meta');
+  });
+});
