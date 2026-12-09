@@ -11,8 +11,11 @@
  *   - Map columns marked `display_type === 'JSON'` (per Lane F metadata)
  *     render as a formatted <pre> block in the cell.
  *   - Hidden columns (per Lane F metadata) are excluded from the grid.
+ *   - TTL / write time toggle (remembered per table): refetches the current
+ *     page with `withTtlWritetime`, shows them under each eligible cell and in
+ *     the row details, and adds `<column>.ttl` / `<column>.writetime` to Copy.
  */
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { flexRender } from '@tanstack/react-table';
 import {
@@ -27,10 +30,12 @@ import type {
   FilterCondition,
   FilterOperator,
   MapSchemaEntry,
+  CellMeta,
   QueryResult,
   Row,
+  RowMeta,
 } from '@kassandra/shared';
-import { rootCqlType } from '@kassandra/shared';
+import { rootCqlType, supportsTtlWritetime } from '@kassandra/shared';
 import { readRows } from '../../api/data.js';
 import { getSchema } from '../../api/schema.js';
 import { getMetadata } from '../../api/metadata.js';
@@ -42,6 +47,14 @@ import { OptionDropdown } from '../OptionDropdown.js';
 import { applyGridView, type SortState } from '../../utils/gridView.js';
 import { buildFilterSelectCql } from '../../utils/cqlLiteral.js';
 import { useCqlDraft } from '../../state/cqlDraft.js';
+import { useTtlWritetime } from '../../state/ttlWritetime.js';
+import {
+  cellMetaTitle,
+  formatTtl,
+  formatWritetime,
+  rowKeyOf,
+  withMetaColumns,
+} from '../../utils/cellMeta.js';
 
 interface Props {
   keyspace: string;
@@ -72,6 +85,7 @@ export function DataGrid({ keyspace, table }: Props) {
   // Client-side view over the loaded page only; not sent to the server.
   const [sort, setSort] = useState<SortState | null>(null);
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
+  const [showMeta, setShowMeta] = useTtlWritetime(keyspace, table);
 
   const currentPagingState = pageStack[pageStack.length - 1] ?? null;
 
@@ -99,6 +113,14 @@ export function DataGrid({ keyspace, table }: Props) {
     queryFn: () => getMetadata(keyspace, table),
   });
 
+  // Columns Cassandra keeps a TTL / write time for; without any, the toggle is off.
+  const metaColumns = useMemo(
+    () => new Set((schemaQuery.data?.columns ?? []).filter(supportsTtlWritetime).map((c) => c.name)),
+    [schemaQuery.data],
+  );
+  const withMeta = showMeta && metaColumns.size > 0;
+
+  // Toggling changes only the key, not the paging stack: the current page is refetched.
   const dataQuery = useQuery<QueryResult, Error>({
     queryKey: [
       'data',
@@ -107,12 +129,14 @@ export function DataGrid({ keyspace, table }: Props) {
       pageSize,
       filters,
       currentPagingState ?? '__first__',
+      withMeta ? 'meta' : 'plain',
     ],
     queryFn: async () => {
       const result = await readRows(keyspace, table, {
         pageSize,
         pagingState: currentPagingState,
         filters,
+        ...(withMeta ? { withTtlWritetime: true } : {}),
       });
       // unwrap already throws on success=false; cast for the type system.
       return result as QueryResult;
@@ -140,6 +164,23 @@ export function DataGrid({ keyspace, table }: Props) {
     return [...partition, ...rest];
   }, [schema]);
 
+  // Row (by primary key) -> its cells' TTL / write time, for the loaded page.
+  const metaByRow = useMemo(() => {
+    const out = new Map<string, RowMeta>();
+    const data = dataQuery.data;
+    if (!schema || !data?.meta) return out;
+    data.rows.forEach((row, i) => {
+      const meta = data.meta?.[i];
+      if (meta) out.set(rowKeyOf(schema.columns, row), meta);
+    });
+    return out;
+  }, [schema, dataQuery.data]);
+
+  const metaOf = useCallback(
+    (row: Row): RowMeta | undefined => (schema ? metaByRow.get(rowKeyOf(schema.columns, row)) : undefined),
+    [schema, metaByRow],
+  );
+
   const tableColumns = useMemo<LegacyColumnDef<Row>[]>(() => {
     return visibleColumns.map((col) => ({
       id: col.name,
@@ -156,9 +197,13 @@ export function DataGrid({ keyspace, table }: Props) {
           </span>
         </span>
       ),
-      cell: ({ getValue }) => renderCell(col, getValue() as CqlValue, metadata[col.name]),
+      cell: ({ getValue, row }) => {
+        const content = renderCell(col, getValue() as CqlValue, metadata[col.name]);
+        const cellMeta = withMeta ? metaOf(row.original)?.[col.name] : undefined;
+        return cellMeta ? <CellWithMeta meta={cellMeta}>{content}</CellWithMeta> : content;
+      },
     }));
-  }, [visibleColumns]);
+  }, [visibleColumns, withMeta, metaOf]);
 
   const rows = dataQuery.data?.rows ?? [];
 
@@ -166,6 +211,12 @@ export function DataGrid({ keyspace, table }: Props) {
     () => applyGridView(rows, columnFilters, sort),
     [rows, columnFilters, sort],
   );
+
+  const copied = useMemo(() => {
+    const columns = visibleColumns.map((c) => c.name);
+    if (!withMeta) return { columns, rows: viewRows };
+    return withMetaColumns(columns, viewRows, metaColumns, metaOf);
+  }, [visibleColumns, viewRows, withMeta, metaColumns, metaOf]);
 
   // none → asc → desc → none
   const toggleSort = (column: string) =>
@@ -261,7 +312,23 @@ export function DataGrid({ keyspace, table }: Props) {
           </p>
         </div>
         <div className="flex items-center gap-4">
-          <CopyBar columns={visibleColumns.map((c) => c.name)} rows={viewRows} />
+          <label
+            className={`flex items-center gap-1.5 text-sm ${metaColumns.size > 0 ? 'text-slate-700' : 'text-slate-400'}`}
+            title={
+              metaColumns.size > 0
+                ? 'Also load the write time and remaining TTL of each cell'
+                : 'No column of this table has a TTL or write time (key columns, counters and non-frozen collections have none)'
+            }
+          >
+            <input
+              type="checkbox"
+              checked={withMeta}
+              disabled={metaColumns.size === 0}
+              onChange={(e) => setShowMeta(e.target.checked)}
+            />
+            TTL / write time
+          </label>
+          <CopyBar columns={copied.columns} rows={copied.rows} />
           <button
           type="button"
           onClick={() => {
@@ -507,6 +574,7 @@ export function DataGrid({ keyspace, table }: Props) {
         schema={schema}
         row={selectedRow}
         metadata={metadata}
+        cellMeta={withMeta ? (selectedRow ? metaOf(selectedRow) : undefined) ?? null : undefined}
         onClose={() => setSelectedRow(null)}
       />
     </div>
@@ -610,6 +678,20 @@ function MapKeyCombobox({
         </ul>
       )}
     </div>
+  );
+}
+
+/** A cell's value with its write time and TTL in a muted second line; the exact values on hover. */
+function CellWithMeta({ meta, children }: { meta: CellMeta; children: ReactNode }) {
+  return (
+    <>
+      <div className="truncate">{children}</div>
+      {meta.writetime !== null && (
+        <div className="truncate text-xs text-slate-400" title={cellMetaTitle(meta)}>
+          {formatWritetime(meta.writetime)} · TTL {formatTtl(meta.ttl)}
+        </div>
+      )}
+    </>
   );
 }
 

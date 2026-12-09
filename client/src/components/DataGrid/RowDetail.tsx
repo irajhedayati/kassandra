@@ -8,10 +8,14 @@
  *
  * With a read-only connection profile there is no Edit or Delete (the server
  * refuses them too), only the view.
+ *
+ * With the grid's TTL / write time toggle on (`cellMeta` given), the view also
+ * lists the write time and remaining TTL of every column.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ColumnMetadata, Row, TableSchema } from '@kassandra/shared';
+import type { ColumnMetadata, Row, RowMeta, TableSchema } from '@kassandra/shared';
+import { supportsTtlWritetime } from '@kassandra/shared';
 import { deleteRow } from '../../api/data.js';
 import { ApiError } from '../../api/client.js';
 import { ConfirmDelete } from '../Dialogs/ConfirmDelete.js';
@@ -19,6 +23,7 @@ import { DynamicForm } from '../Forms/DynamicForm.js';
 import { UpdateForm } from '../Forms/UpdateForm.js';
 import { useEnterToConfirm } from '../../utils/useEnterToConfirm.js';
 import { useConnectionStatus } from '../../state/connection.js';
+import { cellMetaTitle, formatTtl, formatWritetime } from '../../utils/cellMeta.js';
 
 interface Props {
   open: boolean;
@@ -28,10 +33,15 @@ interface Props {
   row: Row | null;
   onClose: () => void;
   metadata?: Record<string, ColumnMetadata>;
+  /**
+   * TTL / write time of the row's cells, when the grid's toggle is on (null
+   * while they load); undefined when it is off.
+   */
+  cellMeta?: RowMeta | null;
 }
 
 export function RowDetail(props: Props) {
-  const { open, keyspace, table, schema, row, onClose, metadata } = props;
+  const { open, keyspace, table, schema, row, onClose, metadata, cellMeta } = props;
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<'view' | 'edit'>('view');
   const [confirming, setConfirming] = useState(false);
@@ -132,6 +142,7 @@ export function RowDetail(props: Props) {
               onCancel={() => setMode('view')}
             />
           )}
+          {mode === 'view' && cellMeta !== undefined && <CellMetaTable schema={schema} meta={cellMeta} />}
         </div>
 
         {mode === 'view' && readOnly && (
@@ -178,5 +189,60 @@ export function RowDetail(props: Props) {
         }}
       />
     </>
+  );
+}
+
+const NOT_AVAILABLE =
+  'Cassandra keeps no TTL or write time for key columns, counters and non-frozen collections';
+
+/** Write time and TTL of every column of the row. */
+function CellMetaTable({ schema, meta }: { schema: TableSchema; meta: RowMeta | null }) {
+  return (
+    <section className="mt-6" aria-labelledby="row-detail-cell-meta">
+      <h3 id="row-detail-cell-meta" className="mb-2 text-sm font-semibold text-slate-900">
+        TTL and write time
+      </h3>
+      <table className="min-w-full text-sm">
+        <thead className="text-left text-xs uppercase text-slate-600">
+          <tr>
+            <th className="border-b border-slate-200 py-1 pr-4 font-medium">Column</th>
+            <th className="border-b border-slate-200 py-1 pr-4 font-medium">Write time</th>
+            <th className="border-b border-slate-200 py-1 font-medium">TTL</th>
+          </tr>
+        </thead>
+        <tbody>
+          {schema.columns.map((col) => {
+            const cell = meta?.[col.name];
+            return (
+              <tr key={col.name} className="border-b border-slate-100">
+                <td className="py-1 pr-4 text-slate-800">{col.name}</td>
+                {!supportsTtlWritetime(col) ? (
+                  <td colSpan={2} className="py-1 text-slate-400" title={NOT_AVAILABLE}>
+                    n/a
+                  </td>
+                ) : !cell ? (
+                  <td colSpan={2} className="py-1 text-slate-400">
+                    …
+                  </td>
+                ) : (
+                  <>
+                    <td className="py-1 pr-4 text-slate-800" title={cellMetaTitle(cell)}>
+                      {cell.writetime === null ? (
+                        <span className="text-slate-400">none</span>
+                      ) : (
+                        formatWritetime(cell.writetime)
+                      )}
+                    </td>
+                    <td className="py-1 text-slate-800" title={cellMetaTitle(cell)}>
+                      {formatTtl(cell.ttl)}
+                    </td>
+                  </>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }
