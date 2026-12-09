@@ -284,6 +284,13 @@ connection profile and appear first in the keyspace selector.
   the current page, do not query Cassandra, and reset when you switch tables. Use the filters above the grid to search
   the whole table.
 - **Copy**: **MD**, **CSV**, **TSV**, and **JSON** above the grid copy the rows to the clipboard.
+- **TTL / write time**: Check it above the grid to see when each cell was written and when it expires. The current
+  page is reloaded with `TTL()` and `WRITETIME()` of every column that has them, and a muted second line under each
+  cell shows the write time in local time and the remaining TTL (`2h 14m`, or *none*); hover it for the exact values
+  (microseconds since the epoch, seconds). The row details list them for every column. Key columns, counters and
+  non-frozen collections have neither (Cassandra rejects them), so they show *n/a*. With the box checked, **Copy**
+  adds a `<column>.ttl` (seconds) and a `<column>.writetime` (microseconds) column after each such column. It is off
+  by default and remembered per table in this browser.
 - **Pagination**: Choose 10, 25, or 50 **Rows per page**. Use **Next page** to continue and **Reset** to return to the
   first page.
 - **Refresh**: The button above the grid reloads the current page and its schema and metadata.
