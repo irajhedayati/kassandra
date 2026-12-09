@@ -18,10 +18,11 @@ import type {
   PaginatedReadRequest,
   QueryResult,
   Row,
+  RowMeta,
   TableSchema,
 } from '@kassandra/shared';
 import { types as driverTypes } from 'cassandra-driver';
-import { mapKeyValueTypes, rootCqlType } from '@kassandra/shared';
+import { mapKeyValueTypes, rootCqlType, supportsTtlWritetime } from '@kassandra/shared';
 
 export interface CrudResult {
   rowsAffected?: number;
@@ -233,7 +234,7 @@ function normalizeValue(value: unknown): CqlValue {
 
   // Driver custom types (Uuid, BigDecimal, LocalDate, LocalTime, Long, InetAddress, etc.)
   // all expose a sensible toString().
-  if (typeof value === 'object' && value !== null) {
+  if (typeof value === 'object') {
     const obj = value as Record<string, unknown>;
     // Plain object literal? Recurse.
     const proto = Object.getPrototypeOf(obj);
@@ -309,6 +310,68 @@ function buildFilterClause(
   }
 }
 
+/** Result-column aliases for the TTL/WRITETIME selectors of one column. */
+interface MetaSelector {
+  column: string;
+  ttlAlias: string;
+  writetimeAlias: string;
+}
+
+/**
+ * One TTL and one WRITETIME selector per eligible column, aliased to names no
+ * real column has (the prefix grows until nothing clashes).
+ */
+function metaSelectors(schema: TableSchema): MetaSelector[] {
+  const eligible = schema.columns.filter(supportsTtlWritetime).map((c) => c.name);
+  const taken = new Set(schema.columns.map((c) => c.name));
+  let prefix = 'kassandra';
+  const build = (): MetaSelector[] =>
+    eligible.map((column, i) => ({
+      column,
+      ttlAlias: `${prefix}_ttl_${i}`,
+      writetimeAlias: `${prefix}_writetime_${i}`,
+    }));
+  let selectors = build();
+  while (selectors.some((s) => taken.has(s.ttlAlias) || taken.has(s.writetimeAlias))) {
+    prefix = `_${prefix}`;
+    selectors = build();
+  }
+  return selectors;
+}
+
+/** The SELECT list: `*`, or every column plus the TTL/WRITETIME selectors. */
+function selectList(schema: TableSchema, selectors: MetaSelector[]): string {
+  if (selectors.length === 0) return '*';
+  return [
+    ...schema.columns.map((c) => quoteIdent(c.name)),
+    ...selectors.flatMap((s) => [
+      `TTL(${quoteIdent(s.column)}) AS ${quoteIdent(s.ttlAlias)}`,
+      `WRITETIME(${quoteIdent(s.column)}) AS ${quoteIdent(s.writetimeAlias)}`,
+    ]),
+  ].join(', ');
+}
+
+/** Split a raw row into its column values and the TTL/WRITETIME metadata. */
+function splitMeta(
+  raw: Record<string, unknown>,
+  selectors: MetaSelector[],
+): { values: Record<string, unknown>; meta: RowMeta } {
+  const values = { ...raw };
+  const meta: RowMeta = {};
+  for (const s of selectors) {
+    const ttl = values[s.ttlAlias];
+    const writetime = values[s.writetimeAlias];
+    delete values[s.ttlAlias];
+    delete values[s.writetimeAlias];
+    meta[s.column] = {
+      ttl: ttl == null ? null : Number(ttl),
+      // bigint microseconds: a driver Long, kept as a string for its precision.
+      writetime: writetime == null ? null : String(writetime),
+    };
+  }
+  return { values, meta };
+}
+
 export class CassandraRepository {
   constructor(private readonly client: CassandraClient) {}
 
@@ -318,6 +381,10 @@ export class CassandraRepository {
    * Filters support equality on any column, plus CONTAINS / CONTAINS KEY /
    * map-entry (`map[key] = value`) predicates on collection columns.
    * Cassandra's `ALLOW FILTERING` is appended when filters are present.
+   *
+   * With `withTtlWritetime`, every column is listed (Cassandra doesn't allow
+   * `*` next to other selectors) followed by `TTL("c")` and `WRITETIME("c")`
+   * for each eligible column, and the result carries one `meta` entry per row.
    */
   async readRows(
     schema: TableSchema,
@@ -339,8 +406,9 @@ export class CassandraRepository {
       params.push(...filterParams);
     }
 
+    const selectors = request.withTtlWritetime ? metaSelectors(schema) : [];
     const tableRef = `${quoteIdent(schema.keyspace)}.${quoteIdent(schema.table_name)}`;
-    let cql = `SELECT * FROM ${tableRef}`;
+    let cql = `SELECT ${selectList(schema, selectors)} FROM ${tableRef}`;
     if (whereParts.length > 0) {
       cql += ` WHERE ${whereParts.join(' AND ')} ALLOW FILTERING`;
     }
@@ -358,15 +426,20 @@ export class CassandraRepository {
     }
     const result = await this.client.execute(cql, params, queryOptions);
 
-    const rows: Row[] = (result.rows ?? []).map((r) =>
-      normalizeRow(r as unknown as Record<string, unknown>),
-    );
+    const rows: Row[] = [];
+    const meta: RowMeta[] = [];
+    for (const r of result.rows ?? []) {
+      const split = splitMeta(r as unknown as Record<string, unknown>, selectors);
+      rows.push(normalizeRow(split.values));
+      meta.push(split.meta);
+    }
 
     const nextState = encodePagingState((result as unknown as { pageState?: unknown }).pageState);
 
     return {
       success: true,
       rows,
+      ...(request.withTtlWritetime ? { meta } : {}),
       pagingState: nextState,
       hasMorePages: nextState != null,
     };

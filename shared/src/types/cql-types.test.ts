@@ -6,6 +6,7 @@ import {
   mapKeyValueTypes,
   primitiveListElementType,
   rootCqlType,
+  supportsTtlWritetime,
 } from './cql-types.js';
 
 describe('rootCqlType', () => {
@@ -113,5 +114,39 @@ describe('isTextLikeOrTextList', () => {
   it('rejects other types', () => {
     expect(isTextLikeOrTextList('list<int>')).toBe(false);
     expect(isTextLikeOrTextList('int')).toBe(false);
+  });
+});
+
+describe('supportsTtlWritetime', () => {
+  const col = (cql_type: string, kind: 'partition_key' | 'clustering' | 'regular' | 'static' = 'regular') => ({
+    cql_type,
+    kind,
+  });
+
+  it('accepts single-cell regular and static columns', () => {
+    for (const t of ['text', 'int', 'bigint', 'timestamp', 'uuid', 'blob', 'duration', 'decimal']) {
+      expect(supportsTtlWritetime(col(t))).toBe(true);
+    }
+    expect(supportsTtlWritetime(col('text', 'static'))).toBe(true);
+  });
+
+  it('accepts frozen values, tuples and vectors', () => {
+    expect(supportsTtlWritetime(col('frozen<list<int>>'))).toBe(true);
+    expect(supportsTtlWritetime(col('frozen<address>'))).toBe(true);
+    expect(supportsTtlWritetime(col('tuple<int, text>'))).toBe(true);
+    expect(supportsTtlWritetime(col('vector<float, 3>'))).toBe(true);
+  });
+
+  it('rejects key columns', () => {
+    expect(supportsTtlWritetime(col('text', 'partition_key'))).toBe(false);
+    expect(supportsTtlWritetime(col('timestamp', 'clustering'))).toBe(false);
+  });
+
+  it('rejects counters, non-frozen collections and non-frozen UDTs', () => {
+    expect(supportsTtlWritetime(col('counter'))).toBe(false);
+    expect(supportsTtlWritetime(col('list<text>'))).toBe(false);
+    expect(supportsTtlWritetime(col('set<int>'))).toBe(false);
+    expect(supportsTtlWritetime(col('map<text, int>'))).toBe(false);
+    expect(supportsTtlWritetime(col('address'))).toBe(false);
   });
 });

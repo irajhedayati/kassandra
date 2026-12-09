@@ -16,12 +16,29 @@ export type CqlValue =
 
 export type Row = Record<string, CqlValue>;
 
+/** TTL and write time of one cell, as selected with `TTL(col)` / `WRITETIME(col)`. */
+export interface CellMeta {
+  /** Remaining seconds, or null when the cell has no TTL (or is null). */
+  ttl: number | null;
+  /** Microseconds since the epoch, as a string to keep its precision; null for a null cell. */
+  writetime: string | null;
+}
+
+/** Column name -> cell metadata, for the columns that support TTL/WRITETIME. */
+export type RowMeta = Record<string, CellMeta>;
+
 export interface QueryResult {
   success: true;
   rows: Row[];
   /** Base64-encoded paging state, or null if there's no next page. */
   pagingState: string | null;
   hasMorePages: boolean;
+  /**
+   * Data browser only, when the request set `withTtlWritetime`: one entry per
+   * row (same order as `rows`), kept apart from the row so it can't clash
+   * with real column names. Empty objects when no column is eligible.
+   */
+  meta?: RowMeta[];
   /** Optional informational message (e.g. for non-SELECT statements). */
   message?: string;
   /**
@@ -63,6 +80,8 @@ export interface PaginatedReadRequest {
   /** Base64-encoded paging state, or null/undefined to start from the first page. */
   pagingState?: string | null;
   filters?: FilterCondition[];
+  /** Also select TTL and WRITETIME of every eligible column, returned as `meta`. */
+  withTtlWritetime?: boolean;
 }
 
 export interface CqlExecRequest {

@@ -5,6 +5,7 @@
  * The frontend uses `widget` to pick the field component;
  * the server uses `js_type` to coerce values before binding to the driver.
  */
+import type { ColumnInfo } from './schema.js';
 
 export type WidgetKind =
   | 'text'
@@ -154,4 +155,28 @@ export function isTextLikeOrTextList(cqlType: string): boolean {
   if (STRING_LIKE_TYPES.has(t)) return true;
   const elem = primitiveListElementType(cqlType);
   return elem !== null && STRING_LIKE_TYPES.has(elem.toLowerCase());
+}
+
+/** Native CQL types whose values are a single cell (so TTL/WRITETIME apply). */
+const SINGLE_CELL_NATIVE_TYPES = new Set([
+  'ascii', 'bigint', 'blob', 'boolean', 'date', 'decimal', 'double', 'duration', 'float',
+  'inet', 'int', 'smallint', 'text', 'time', 'timestamp', 'timeuuid', 'tinyint', 'uuid',
+  'varchar', 'varint',
+]);
+
+/**
+ * True when Cassandra accepts `TTL(col)` / `WRITETIME(col)` for the column:
+ * a regular or static column holding a single cell. Key columns have neither;
+ * counters and multi-cell values (non-frozen list/set/map and non-frozen UDTs,
+ * which appear as a bare type name) are rejected.
+ */
+export function supportsTtlWritetime(column: Pick<ColumnInfo, 'kind' | 'cql_type'>): boolean {
+  if (column.kind !== 'regular' && column.kind !== 'static') return false;
+  const root = rootCqlType(column.cql_type);
+  return (
+    SINGLE_CELL_NATIVE_TYPES.has(root) ||
+    root === 'frozen' ||
+    root === 'tuple' ||
+    root === 'vector'
+  );
 }

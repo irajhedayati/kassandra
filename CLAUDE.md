@@ -67,6 +67,8 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `cassandra/connection.ts`; connect/disconnect lifecycle, SSL, auth, execution profile.
 - `cassandra/schema.ts`; `system_schema` introspection (keyspaces, tables, columns).
 - `cassandra/repository.ts`; row CRUD using prepared statements; paging-state is base64-encoded for the wire.
+  `readRows` with `withTtlWritetime` also selects `TTL`/`WRITETIME` of the columns `supportsTtlWritetime()` (shared)
+  accepts and returns them as `QueryResult.meta`, one entry per row, beside the rows rather than in them.
 - `config/repository.ts`; `ConfigRepository`, the interface every config backend implements: domain operations (profiles, last connection, favorites, saved queries, table metadata, query history) plus `migrate()`, version, snapshot export/import and a cross-process lock. `config/repository.contract.ts` is the test suite each backend must pass. `config/registry.ts`; named backends (`file`, `sqlite`, plus `registerStorageBackend()`), `getRepository()` returns the active one.
 - `config/storage.ts`; `ConfigStorage`, the key -> JSON-document layer under `DocumentRepository` (`config/documentRepository.ts`: `config` + `tables/*` + `history/*` documents, the default `file` backend, and any future document store). `config/storage.contract.ts` is its test suite.
 - `config/location.ts`; where the config lives: `KASSANDRA_HOME`, else the path saved by the Configuration page in
