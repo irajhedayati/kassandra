@@ -66,6 +66,9 @@ legacy/  ; original Python/Streamlit app (reference only)
   other route calls `requireSession()`.
 - `cassandra/connection.ts`; connect/disconnect lifecycle, SSL, auth, execution profile.
 - `cassandra/schema.ts`; `system_schema` introspection (keyspaces, tables, columns).
+- `cassandra/describe.ts`; `CREATE KEYSPACE` / `CREATE TABLE` (plus `CREATE INDEX`) rebuilt from `system_schema`, laid
+  out like `cqlsh DESCRIBE` (identifiers quoted only when needed, every `system_schema.tables` column but `id`/`flags`
+  as an option); served by `GET /api/schema/keyspaces/:ks/cql` and `.../tables/:t/cql`.
 - `cassandra/repository.ts`; row CRUD using prepared statements; paging-state is base64-encoded for the wire.
   `readRows` with `withTtlWritetime` also selects `TTL`/`WRITETIME` of the columns `supportsTtlWritetime()` (shared)
   accepts and returns them as `QueryResult.meta`, one entry per row, beside the rows rather than in them.
