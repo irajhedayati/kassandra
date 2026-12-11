@@ -65,6 +65,9 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `cassandra/state.ts`; singleton holding the active `Client` and current profile. The connection routes set it; every
   other route calls `requireSession()`.
 - `cassandra/connection.ts`; connect/disconnect lifecycle, SSL, auth, execution profile.
+- `cassandra/consistency.ts`; consistency level names to driver constants (`driverConsistency`), used for the
+  profile's default and for `POST /api/cql`'s optional `consistency` / `serialConsistency` (the latter only for
+  conditional statements, `isConditionalStatement` in shared); the response reports the levels used.
 - `cassandra/schema.ts`; `system_schema` introspection (keyspaces, tables, columns).
 - `cassandra/describe.ts`; `CREATE KEYSPACE` / `CREATE TABLE` (plus `CREATE INDEX`) rebuilt from `system_schema`, laid
   out like `cqlsh DESCRIBE` (identifiers quoted only when needed, every `system_schema.tables` column but `id`/`flags`
