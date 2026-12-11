@@ -24,6 +24,7 @@ import {
 } from '../../api/metadata.js';
 import { MapSchemaEditor } from '../Dialogs/MapSchemaEditor.js';
 import { ImportSchemaDialog } from '../Dialogs/ImportSchemaDialog.js';
+import { ShowCqlDialog } from '../Dialogs/ShowCqlDialog.js';
 import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
 
 interface Props {
@@ -78,6 +79,7 @@ export function TableInfo({ keyspace, table }: Props) {
   const queryClient = useQueryClient();
   const [mapEditor, setMapEditor] = useState<MapEditorTarget | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [cqlOpen, setCqlOpen] = useState(false);
   const [enumDrafts, setEnumDrafts] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<Record<string, ColumnMetadata>>({});
   const draftKeyRef = useRef<string | null>(null);
@@ -223,6 +225,14 @@ export function TableInfo({ keyspace, table }: Props) {
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-semibold">Table Schema</h2>
         <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setCqlOpen(true)}
+            title="The CREATE TABLE statement of this table, with its options and indexes"
+            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            Show CQL
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -381,6 +391,7 @@ export function TableInfo({ keyspace, table }: Props) {
           })
         }
       />
+      <ShowCqlDialog target={cqlOpen ? { keyspace, table } : null} onClose={() => setCqlOpen(false)} />
     </div>
   );
 }

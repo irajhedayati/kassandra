@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faPlus } from '@fortawesome/free-solid-svg-icons';
+import { faCode, faPlus } from '@fortawesome/free-solid-svg-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { KeyspaceList, TableList } from '@kassandra/shared';
 import { listKeyspaces, listTables } from '../../api/schema.js';
@@ -15,12 +15,14 @@ import { useConnectionStatus } from '../../state/connection.js';
 import { useFavoriteKeyspaces } from '../../state/favorites.js';
 import { CreateTableDialog } from '../Dialogs/CreateTableDialog.js';
 import { CreateKeyspaceDialog } from '../Dialogs/CreateKeyspaceDialog.js';
+import { ShowCqlDialog } from '../Dialogs/ShowCqlDialog.js';
 import { SearchableSelect, type SearchableSelectHandle } from './SearchableSelect.js';
 
 export function SchemaNavigator() {
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [createTableOpen, setCreateTableOpen] = useState(false);
+  const [keyspaceCqlOpen, setKeyspaceCqlOpen] = useState(false);
   const { keyspace, table, setKeyspace, setTable } = useSelection();
   const { data: status } = useConnectionStatus();
   const { favorites } = useFavoriteKeyspaces(status?.profileName);
@@ -115,6 +117,16 @@ export function SchemaNavigator() {
               }
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setKeyspaceCqlOpen(true)}
+            disabled={!keyspace}
+            aria-label="Show keyspace CQL"
+            title={keyspace ? 'Show the CREATE KEYSPACE statement' : 'Select a keyspace first'}
+            className="rounded-md border border-ink-700 px-2.5 py-2 text-xs text-ink-300 transition hover:bg-ink-800 disabled:opacity-50"
+          >
+            <FontAwesomeIcon icon={faCode} />
+          </button>
           {!readOnly && (
             <button
               type="button"
@@ -180,6 +192,10 @@ export function SchemaNavigator() {
         onClose={() => setCreateTableOpen(false)}
       />
       <CreateKeyspaceDialog open={createOpen && !readOnly} onClose={() => setCreateOpen(false)} />
+      <ShowCqlDialog
+        target={keyspaceCqlOpen && keyspace ? { keyspace } : null}
+        onClose={() => setKeyspaceCqlOpen(false)}
+      />
     </div>
   );
 }

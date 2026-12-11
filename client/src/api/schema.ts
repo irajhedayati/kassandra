@@ -1,4 +1,11 @@
-import type { CreateKeyspaceRequest, CreateTableRequest, KeyspaceList, TableList, TableSchema } from '@kassandra/shared';
+import type {
+  CreateKeyspaceRequest,
+  CreateTableRequest,
+  KeyspaceList,
+  SchemaCql,
+  TableList,
+  TableSchema,
+} from '@kassandra/shared';
 import { apiGet, apiSend } from './client.js';
 
 /**
@@ -31,5 +38,17 @@ export function createTable(req: CreateTableRequest): Promise<{ table: string }>
     'POST',
     `/api/schema/keyspaces/${encodeURIComponent(req.keyspace)}/tables`,
     req,
+  );
+}
+
+/** The keyspace's CREATE KEYSPACE statement. */
+export function getKeyspaceCql(keyspace: string): Promise<SchemaCql> {
+  return apiGet<SchemaCql>(`/api/schema/keyspaces/${encodeURIComponent(keyspace)}/cql`);
+}
+
+/** The table's CREATE TABLE statement, followed by its CREATE INDEX statements. */
+export function getTableCql(keyspace: string, table: string): Promise<SchemaCql> {
+  return apiGet<SchemaCql>(
+    `/api/schema/keyspaces/${encodeURIComponent(keyspace)}/tables/${encodeURIComponent(table)}/cql`,
   );
 }
