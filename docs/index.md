@@ -270,6 +270,9 @@ If you already have connection profiles from a teammate or a previous install, y
 Click the star beside the selected keyspace in the top bar to add or remove it from favorites. Favorites are saved per
 connection profile and appear first in the keyspace selector.
 
+Click the **</>** button beside the keyspace selector to see the keyspace's `CREATE KEYSPACE` statement (see
+[Showing a table's CQL](#showing-a-tables-cql)).
+
 ![Data Browser with column filters and pagination](data_browser.png)
 
 #### Data grid controls
@@ -555,6 +558,19 @@ Settings are kept per connection and table. To reuse them, for example for the s
 **Import schema** and choose that table's metadata file (`tables/<connection>-<keyspace>.<table>.json` in the
 configuration directory). The file must be valid metadata and every column in it must exist in the current table; if the
 table already has settings, they are replaced only after you confirm.
+
+#### Showing a table's CQL
+
+Click **Show CQL** to see the `CREATE TABLE` statement of the table, with its clustering order and every table option
+(compaction, compression, caching, TTL, GC grace and so on), followed by a `CREATE INDEX` statement for each of its
+secondary indexes. It is rebuilt from `system_schema` and laid out like `cqlsh DESCRIBE`, so it runs unchanged in `cqlsh`
+to recreate the table, for example on another cluster. Types the table uses (`CREATE TYPE`) are not included.
+
+- **Copy** copies the statements to the clipboard.
+- **Open in CQL editor** puts them in the CQL editor below, where you can change and run them.
+- **Close** or **Esc** closes the window.
+
+The **</>** button beside the keyspace selector does the same for the keyspace's `CREATE KEYSPACE` statement.
 
 ## Configuration
 
