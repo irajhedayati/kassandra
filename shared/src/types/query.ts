@@ -1,3 +1,5 @@
+import type { ConsistencyLevel, SerialConsistencyLevel } from './connection.js';
+
 /**
  * Query result envelopes; used by both the data grid (paginated table reads)
  * and the raw CQL editor.
@@ -49,11 +51,21 @@ export interface QueryResult {
   affected?: { count: number; unit: 'row' | 'cell' };
   /** Raw CQL only. False when a lightweight transaction (IF ...) was not applied. */
   applied?: boolean;
+  /** Raw CQL only. The consistency level the statement ran at (the request's, else the profile's). */
+  consistency?: ConsistencyLevel;
+  /**
+   * Raw CQL only, for conditional statements (`INSERT/UPDATE/DELETE ... IF`, or a batch of them):
+   * the serial consistency of their Paxos phase (the request's, else Cassandra's default SERIAL).
+   */
+  serialConsistency?: SerialConsistencyLevel;
 }
 
 export interface QueryError {
   success: false;
   message: string;
+  /** Raw CQL only, when the statement ran and failed: as in QueryResult. */
+  consistency?: ConsistencyLevel;
+  serialConsistency?: SerialConsistencyLevel;
 }
 
 export type QueryResponse = QueryResult | QueryError;
@@ -90,4 +102,8 @@ export interface CqlExecRequest {
   params?: Record<string, { type: string; value: string }>;
   pageSize?: number;
   pagingState?: string | null;
+  /** Overrides the profile's consistency level for this statement. */
+  consistency?: ConsistencyLevel;
+  /** Serial consistency for a conditional statement (`... IF ...`); ignored for others. */
+  serialConsistency?: SerialConsistencyLevel;
 }

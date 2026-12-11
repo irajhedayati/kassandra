@@ -16,18 +16,31 @@ export type SslProtocol =
   | 'PROTOCOL_TLSv1_2'
   | 'PROTOCOL_SSLv23';
 
-export type ConsistencyLevel =
-  | 'ANY'
-  | 'ONE'
-  | 'TWO'
-  | 'THREE'
-  | 'QUORUM'
-  | 'ALL'
-  | 'LOCAL_QUORUM'
-  | 'EACH_QUORUM'
-  | 'SERIAL'
-  | 'LOCAL_SERIAL'
-  | 'LOCAL_ONE';
+/** Every consistency level, in the order the UI lists them. */
+export const CONSISTENCY_LEVELS = [
+  'ANY',
+  'ONE',
+  'TWO',
+  'THREE',
+  'QUORUM',
+  'ALL',
+  'LOCAL_QUORUM',
+  'EACH_QUORUM',
+  'SERIAL',
+  'LOCAL_SERIAL',
+  'LOCAL_ONE',
+] as const;
+
+export type ConsistencyLevel = (typeof CONSISTENCY_LEVELS)[number];
+
+/** The levels a lightweight transaction (`... IF ...`) can use for its Paxos phase. */
+export const SERIAL_CONSISTENCY_LEVELS = ['SERIAL', 'LOCAL_SERIAL'] as const;
+
+export type SerialConsistencyLevel = (typeof SERIAL_CONSISTENCY_LEVELS)[number];
+
+export function isConsistencyLevel(value: unknown): value is ConsistencyLevel {
+  return typeof value === 'string' && (CONSISTENCY_LEVELS as readonly string[]).includes(value);
+}
 
 export interface ConnectionProfile {
   name: string;

@@ -11,19 +11,30 @@
  * While the connected profile is read-only, a request containing any statement
  * other than SELECT, USE or LIST is refused as a whole (403, `success: false`);
  * see `findReadOnlyViolation` in @kassandra/shared.
+ *
+ * `consistency` overrides the profile's level for the statement (without it the
+ * profile's applies, as set on the connection); `serialConsistency` (SERIAL or
+ * LOCAL_SERIAL) is passed only for conditional statements (`... IF ...`). The
+ * response reports the levels used. An invalid body is a 400 (`success: false`).
  */
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  CONSISTENCY_LEVELS,
+  SERIAL_CONSISTENCY_LEVELS,
   buildDeleteCountQuery,
   findReadOnlyViolation,
+  isConditionalStatement,
   splitCqlStatements,
   toPositional,
+  type ConsistencyLevel,
   type QueryResponse,
   type Row,
+  type SerialConsistencyLevel,
 } from '@kassandra/shared';
 import { requireSession } from '../cassandra/state.js';
 import { coerceByType } from '../cassandra/repository.js';
+import { driverConsistency, profileConsistency } from '../cassandra/consistency.js';
 
 export const cqlRouter = Router();
 
@@ -34,11 +45,37 @@ const ExecSchema = z.object({
   pageSize: z.number().int().positive().optional(),
   pagingState: z.string().nullish(),
   params: z.record(z.string(), z.object({ type: z.string(), value: z.string() })).optional(),
+  consistency: z
+    .enum(CONSISTENCY_LEVELS, {
+      error: (issue) =>
+        `Unknown consistency level ${JSON.stringify(issue.input)}; use one of ${CONSISTENCY_LEVELS.join(', ')}`,
+    })
+    .optional(),
+  serialConsistency: z
+    .enum(SERIAL_CONSISTENCY_LEVELS, {
+      error: (issue) =>
+        `Unknown serial consistency level ${JSON.stringify(issue.input)}; use ${SERIAL_CONSISTENCY_LEVELS.join(' or ')}`,
+    })
+    .optional(),
 });
+
+/** The first problem with a request body, as one line. */
+function describeIssue(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (!issue) return 'Invalid request';
+  const field = issue.path.join('.');
+  return field && !issue.message.startsWith('Unknown') ? `${field}: ${issue.message}` : issue.message;
+}
 
 cqlRouter.post('/', async (req, res, next) => {
   try {
-    const body = ExecSchema.parse(req.body);
+    const parsedBody = ExecSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      const invalid: QueryResponse = { success: false, message: describeIssue(parsedBody.error) };
+      res.status(400).json(invalid);
+      return;
+    }
+    const body = parsedBody.data;
     const ctx = requireSession();
 
     const trimmed = body.query.trim();
@@ -88,8 +125,23 @@ cqlRouter.post('/', async (req, res, next) => {
       prepare: boolean;
       fetchSize?: number;
       pageState?: Buffer;
+      consistency?: number;
+      serialConsistency?: number;
     };
     const options: ExecOptions = { prepare: order.length > 0 };
+    // Without an override the connection's default execution profile (the
+    // profile's level) applies, as before.
+    const consistency: ConsistencyLevel = body.consistency ?? profileConsistency(ctx.profile);
+    if (body.consistency) options.consistency = driverConsistency(body.consistency);
+    // Serial consistency only means something for a Paxos round; Cassandra
+    // uses SERIAL when the request doesn't set one.
+    const conditional = isConditionalStatement(cql);
+    let serialConsistency: SerialConsistencyLevel | undefined;
+    if (conditional) {
+      serialConsistency = body.serialConsistency ?? 'SERIAL';
+      if (body.serialConsistency) options.serialConsistency = driverConsistency(body.serialConsistency);
+    }
+    const levels = { consistency, ...(serialConsistency ? { serialConsistency } : {}) };
     // Always cap the page so a huge result set can't overwhelm the UI.
     options.fetchSize = Math.min(body.pageSize ?? MAX_ROWS, MAX_ROWS);
     if (body.pagingState) {
@@ -102,7 +154,7 @@ cqlRouter.post('/', async (req, res, next) => {
     // stop the delete itself.
     let deleteCount: { count: number; unit: 'row' | 'cell' } | undefined;
     if (command === 'DELETE') {
-      deleteCount = await countDeleteTargets(ctx.client, cql, bound);
+      deleteCount = await countDeleteTargets(ctx.client, cql, bound, options.consistency);
     }
 
     try {
@@ -130,6 +182,7 @@ cqlRouter.post('/', async (req, res, next) => {
         rows,
         pagingState: pagingStateB64,
         hasMorePages: pagingStateB64 !== null,
+        ...levels,
       };
       // Lightweight transactions (IF ...) answer with a single [applied] row.
       const applied = rows.length === 1 ? rows[0]?.['[applied]'] : undefined;
@@ -141,7 +194,7 @@ cqlRouter.post('/', async (req, res, next) => {
       res.json(payload);
     } catch (execErr) {
       const message = execErr instanceof Error ? execErr.message : String(execErr);
-      const payload: QueryResponse = { success: false, message };
+      const payload: QueryResponse = { success: false, message, ...levels };
       res.json(payload);
     }
   } catch (err) {
@@ -149,16 +202,23 @@ cqlRouter.post('/', async (req, res, next) => {
   }
 });
 
+/** Counts at the DELETE's own consistency (`consistency` unset: the profile's). */
 async function countDeleteTargets(
-  client: { execute: (q: string, p: unknown[], o: { prepare: boolean }) => Promise<{ rows?: unknown[] }> },
+  client: {
+    execute: (q: string, p: unknown[], o: { prepare: boolean; consistency?: number }) => Promise<{ rows?: unknown[] }>;
+  },
   cql: string,
   bound: unknown[],
+  consistency: number | undefined,
 ): Promise<{ count: number; unit: 'row' | 'cell' } | undefined> {
   const plan = buildDeleteCountQuery(cql);
   if (!plan) return undefined;
   try {
     const params = bound.slice(plan.skipParams, plan.skipParams + plan.takeParams);
-    const res = await client.execute(plan.cql, params, { prepare: params.length > 0 });
+    const res = await client.execute(plan.cql, params, {
+      prepare: params.length > 0,
+      ...(consistency === undefined ? {} : { consistency }),
+    });
     const raw = (res.rows?.[0] as { count?: { toString(): string } } | undefined)?.count;
     const rowCount = Number(raw?.toString());
     if (!Number.isFinite(rowCount)) return undefined;
