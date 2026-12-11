@@ -28,6 +28,11 @@ export interface TableList {
   tables: string[];
 }
 
+/** GET /api/schema/keyspaces/:ks/cql and /keyspaces/:ks/tables/:t/cql: `;`-terminated CQL, like cqlsh DESCRIBE. */
+export interface SchemaCql {
+  cql: string;
+}
+
 export type ReplicationStrategy = 'SimpleStrategy' | 'NetworkTopologyStrategy';
 
 /** Body of POST /api/schema/keyspaces. Mirrors CQL CREATE KEYSPACE. */
