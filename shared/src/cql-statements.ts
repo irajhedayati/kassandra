@@ -94,6 +94,19 @@ export function splitCqlStatements(cql: string): CqlStatement[] {
   return out;
 }
 
+const WRITE_COMMANDS = /^\s*(insert|update|delete|begin)\b/i;
+
+/**
+ * True for a lightweight transaction: an INSERT, UPDATE or DELETE with an
+ * `IF` clause (`IF NOT EXISTS`, `IF EXISTS`, `IF col = ...`), or a batch
+ * containing one. These run a Paxos round at the serial consistency. DDL's
+ * `IF [NOT] EXISTS` (CREATE / DROP / ALTER) is not one.
+ */
+export function isConditionalStatement(statement: string): boolean {
+  const masked = maskCql(statement);
+  return WRITE_COMMANDS.test(masked) && /\bif\b/i.test(masked);
+}
+
 export interface DeleteCountQuery {
   /** `SELECT COUNT(*)` over the rows the DELETE's WHERE clause matches. */
   cql: string;

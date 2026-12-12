@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDeleteCountQuery, maskCql, splitCqlStatements } from './cql-statements.js';
+import { buildDeleteCountQuery, isConditionalStatement, maskCql, splitCqlStatements } from './cql-statements.js';
 
 describe('splitCqlStatements', () => {
   it('splits on semicolons and numbers statements from 1', () => {
@@ -75,5 +75,35 @@ describe('buildDeleteCountQuery', () => {
   it('returns null for non-deletes and deletes without WHERE', () => {
     expect(buildDeleteCountQuery('SELECT * FROM t WHERE a = 1')).toBeNull();
     expect(buildDeleteCountQuery('DELETE FROM t')).toBeNull();
+  });
+});
+
+describe('isConditionalStatement', () => {
+  it('is true for INSERT, UPDATE and DELETE with an IF clause', () => {
+    expect(isConditionalStatement('INSERT INTO ks.t (k, v) VALUES (1, 2) IF NOT EXISTS')).toBe(true);
+    expect(isConditionalStatement("UPDATE ks.t SET v = 'b' WHERE k = 1 IF v = 'a'")).toBe(true);
+    expect(isConditionalStatement('delete from ks.t where k = 1 if exists')).toBe(true);
+  });
+
+  it('is true for a batch containing a conditional statement', () => {
+    expect(
+      isConditionalStatement(
+        "BEGIN BATCH UPDATE ks.t SET v = 'b' WHERE k = 1 IF v = 'a'; UPDATE ks.t SET v = 'c' WHERE k = 1; APPLY BATCH",
+      ),
+    ).toBe(true);
+    expect(isConditionalStatement('BEGIN BATCH INSERT INTO ks.t (k) VALUES (1); APPLY BATCH')).toBe(false);
+  });
+
+  it('is false for plain writes, reads and DDL with IF [NOT] EXISTS', () => {
+    expect(isConditionalStatement('INSERT INTO ks.t (k, v) VALUES (1, 2)')).toBe(false);
+    expect(isConditionalStatement('SELECT * FROM ks.t WHERE k = 1')).toBe(false);
+    expect(isConditionalStatement('CREATE TABLE IF NOT EXISTS ks.t (k int PRIMARY KEY)')).toBe(false);
+    expect(isConditionalStatement('DROP TABLE IF EXISTS ks.t')).toBe(false);
+  });
+
+  it('ignores IF inside strings, quoted names and comments', () => {
+    expect(isConditionalStatement("INSERT INTO ks.t (k, v) VALUES (1, 'what if')")).toBe(false);
+    expect(isConditionalStatement('UPDATE ks.t SET "if" = 1 WHERE k = 1')).toBe(false);
+    expect(isConditionalStatement('-- if needed\nINSERT INTO ks.t (k) VALUES (1)')).toBe(false);
   });
 });

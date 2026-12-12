@@ -17,6 +17,7 @@ import {
 import type { ClientOptions } from 'cassandra-driver';
 import type { ConnectionProfile, ConnectionStatus } from '@kassandra/shared';
 import { clearActive, getActive, setActive } from './state.js';
+import { driverConsistency, profileConsistency } from './consistency.js';
 
 interface SecureContextOptions {
   rejectUnauthorized: boolean;
@@ -41,27 +42,6 @@ function buildSslOptions(profile: ConnectionProfile): SecureContextOptions | und
   return opts;
 }
 
-function consistencyForProfile(profile: ConnectionProfile): number {
-  // cassandra-driver exposes consistency level constants on
-  // `types.consistencies` keyed by lower-case name (e.g. localOne, one,
-  // quorum, localQuorum). Map our literal to the camelCase key.
-  const map: Record<string, keyof typeof driverTypes.consistencies> = {
-    ANY: 'any',
-    ONE: 'one',
-    TWO: 'two',
-    THREE: 'three',
-    QUORUM: 'quorum',
-    ALL: 'all',
-    LOCAL_QUORUM: 'localQuorum',
-    EACH_QUORUM: 'eachQuorum',
-    SERIAL: 'serial',
-    LOCAL_SERIAL: 'localSerial',
-    LOCAL_ONE: 'localOne',
-  };
-  const key = map[profile.consistency_level] ?? 'localOne';
-  return driverTypes.consistencies[key];
-}
-
 /**
  * Whether the driver will accept this number as a `protocolOptions.maxVersion`.
  * cassandra-driver defines version constants up to 6 and DSE 1/2, but its
@@ -79,7 +59,7 @@ function isSupportedProtocolVersion(v: number): boolean {
 }
 
 export function buildClientOptions(profile: ConnectionProfile): ClientOptions {
-  const consistency = consistencyForProfile(profile);
+  const consistency = driverConsistency(profileConsistency(profile));
   const localDc = profile.local_datacenter?.trim() ?? '';
   // DCAwareRoundRobinPolicy routes to the local DC first and only falls
   // back to remote nodes if the local DC is unreachable; without a local
