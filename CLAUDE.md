@@ -135,3 +135,6 @@ legacy/  ; original Python/Streamlit app (reference only)
   `app/client/dist` in the Docker image.
 - **Type contract**; `shared/` is the single source of truth for cross-process shapes. Server and client both import
   from `@kassandra/shared`.
+- **Row encoding**; `shared/src/row-encoding.ts` turns rows into MD, CSV, TSV, JSON or NDJSON text, for the copy
+  buttons (`CopyBar`) and file export alike. `createRowEncoder()` streams (`header()`, `rows(batch)` per batch,
+  `footer()`), and any batching gives the same text as the one-shot `encodeRows()`.

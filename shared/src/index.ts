@@ -9,3 +9,4 @@ export * from './saved-query.js';
 export * from './cql-statements.js';
 export * from './cql-format.js';
 export * from './read-only.js';
+export * from './row-encoding.js';
