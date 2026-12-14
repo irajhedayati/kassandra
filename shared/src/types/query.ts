@@ -1,4 +1,5 @@
 import type { ConsistencyLevel, SerialConsistencyLevel } from './connection.js';
+import type { RowFormat } from '../row-encoding.js';
 
 /**
  * Query result envelopes; used by both the data grid (paginated table reads)
@@ -106,4 +107,28 @@ export interface CqlExecRequest {
   consistency?: ConsistencyLevel;
   /** Serial consistency for a conditional statement (`... IF ...`); ignored for others. */
   serialConsistency?: SerialConsistencyLevel;
+}
+
+/**
+ * Body of `POST /api/data/:keyspace/:table/export`. The response is the file,
+ * streamed, or `{ success: false, message }` if the request is refused.
+ */
+export interface DataExportRequest {
+  format: RowFormat;
+  /** Columns to write, in order; every column of the table by default. */
+  columns?: string[];
+  filters?: FilterCondition[];
+  /** Adds `<column>.ttl` and `<column>.writetime` after each eligible column, as Copy does. */
+  withTtlWritetime?: boolean;
+  /** Stop after this many rows; every row by default. */
+  maxRows?: number;
+}
+
+/** Body of `POST /api/cql/export`: one SELECT, with its parameters, streamed as a file. */
+export interface CqlExportRequest {
+  query: string;
+  params?: Record<string, { type: string; value: string }>;
+  consistency?: ConsistencyLevel;
+  format: RowFormat;
+  maxRows?: number;
 }
