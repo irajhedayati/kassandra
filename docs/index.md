@@ -451,6 +451,21 @@ happened:
   delete. If that count is unavailable the line just says "Deleted".
 - Statements with an `IF` condition that was not met are reported as "Not applied".
 
+#### Consistency level
+
+Statements run at the connection profile's consistency level. To use another for a run, for example to check whether a
+row is visible at `ONE` versus `QUORUM`, choose it in the selector next to **Execute Query**. It applies to every
+statement of the run and to **Next page** (which keeps the level the run started with). Choose **Profile default (…)**
+to go back to the profile's level.
+
+The smaller **Serial default** selector sets the serial consistency of lightweight transactions (`INSERT`, `UPDATE` or
+`DELETE` with `IF`, or a batch containing one): `SERIAL`, or `LOCAL_SERIAL` to keep the Paxos round within the local
+datacenter. Without a choice Cassandra uses `SERIAL`. Other statements ignore it.
+
+A line of the execution report shows the level (`ONE`, `serial LOCAL_SERIAL`) when its statement ran at one other than
+the profile's. The choice is kept for the browser tab, also across reloads, and reset when the tab connects to another
+profile. Changing it doesn't edit the profile.
+
 #### Parameters
 
 Write named placeholders as `:name` instead of pasting values into the query:

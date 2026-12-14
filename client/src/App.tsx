@@ -147,7 +147,7 @@ export function App() {
 
         {connected && (
           <div className="border-t border-slate-200 bg-white">
-            <CqlEditor />
+            <CqlEditor profileName={status?.profileName} profileConsistency={status?.consistency} />
           </div>
         )}
       </main>

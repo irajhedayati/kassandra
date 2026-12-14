@@ -109,6 +109,8 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `App.tsx`; sidebar + tabbed main panel. Reads connection status and selection from global stores.
 - `state/connection.ts`; TanStack Query hook for `/api/profiles/status`.
 - `state/selection.ts`; Zustand store for the active keyspace + table.
+- `state/cqlConsistency.ts`; the CQL editor's consistency / serial consistency override (sessionStorage, per tab; reset
+  when the tab connects to another profile). `CqlEditor` gets the profile's level from `ConnectionStatus.consistency`.
 - `state/appearance.ts`; Light/Dark/System (localStorage; toggles the `dark` class on `<html>`; also picks the Monaco
   theme). The palette is `@theme` variables in `index.css` and the dark theme is a `.dark` override block there, so
   components rarely need `dark:` classes. The always-navy sidebar uses the never-overridden `ink-*` copy of the slate

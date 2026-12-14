@@ -41,7 +41,8 @@ async function openHistory(routes: Parameters<typeof mockApi>[0]) {
   return { api, ...view, dialog };
 }
 
-const options = () => screen.getAllByRole('option');
+// The history's entries (the editor's selects have options of their own).
+const options = () => within(screen.getByRole('dialog', { name: 'Query history' })).getAllByRole('option');
 
 describe('HistoryDialog', () => {
   it("lists the profile's runs with their outcome, duration and statement count", async () => {
@@ -89,7 +90,7 @@ describe('HistoryDialog', () => {
 
   it('closes with Esc', async () => {
     const { user } = await openHistory({ 'GET /api/history': page([entry()]) });
-    await screen.findAllByRole('option');
+    await within(screen.getByRole('dialog', { name: 'Query history' })).findAllByRole('option');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Query history' })).not.toBeInTheDocument();
   });

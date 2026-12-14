@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import type { QueryResult } from '@kassandra/shared';
-import { apiError, mockApi, ok, queryResult, renderWithProviders, screen, waitFor } from '../../test/index.js';
+import type { CqlExecRequest, QueryResult } from '@kassandra/shared';
+import {
+  apiError,
+  mockApi,
+  ok,
+  queryResult,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+  type ApiRequest,
+} from '../../test/index.js';
 import { CqlEditor } from './CqlEditor.js';
 
 vi.mock('@monaco-editor/react', () => import('../../test/monaco.js'));
@@ -114,5 +124,136 @@ describe('CqlEditor query history', () => {
     expect(api.calls('POST /api/history')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Execute Query' })).toBeEnabled();
     expect(screen.queryByText('Not connected.')).not.toBeInTheDocument();
+  });
+});
+
+describe('CqlEditor consistency', () => {
+  /** Replies like the server: reports the level used; SELECTs have a second page. */
+  const reply = (req: ApiRequest) => {
+    const body = req.body as CqlExecRequest;
+    const select = body.query.startsWith('SELECT');
+    return queryResult({
+      success: true,
+      rows: select ? [{ k: 1 }] : [],
+      pagingState: select && !body.pagingState ? 'page-2' : null,
+      hasMorePages: select && !body.pagingState,
+      consistency: body.consistency ?? 'LOCAL_QUORUM',
+      ...(/ IF /.test(body.query) ? { serialConsistency: body.serialConsistency ?? 'SERIAL' } : {}),
+    });
+  };
+
+  const routes = () => mockApi({ 'POST /api/cql': reply, 'POST /api/history': ok(entry) });
+  const sent = (api: ReturnType<typeof mockApi>) => api.calls('POST /api/cql').map((c) => c.body as CqlExecRequest);
+  const consistencySelect = () => screen.getByLabelText('Consistency level');
+  const serialSelect = () => screen.getByLabelText('Serial consistency');
+  const execute = (user: ReturnType<typeof renderWithProviders>['user']) =>
+    user.click(screen.getByRole('button', { name: 'Execute Query' }));
+  const report = () => screen.getByTestId('cql-report');
+
+  it("defaults to the profile's level, sending no override", async () => {
+    const api = routes();
+    const { user } = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    expect(consistencySelect()).toHaveValue('');
+    expect(within(consistencySelect()).getByRole('option', { name: 'Profile default (LOCAL_QUORUM)' })).toBeInTheDocument();
+    expect(serialSelect()).toHaveValue('');
+
+    await typeQuery(user, 'SELECT * FROM ks.t');
+    await execute(user);
+
+    await waitFor(() => expect(sent(api)).toHaveLength(1));
+    expect(sent(api)[0]).not.toHaveProperty('consistency');
+    expect(sent(api)[0]).not.toHaveProperty('serialConsistency');
+    await waitFor(() => expect(report().querySelector('li')).toHaveAttribute('data-status', 'success'));
+    expect(within(report()).queryByTitle(/^Ran at/)).not.toBeInTheDocument();
+  });
+
+  it('sends the chosen level with every statement of the run and with Next page', async () => {
+    const api = routes();
+    const { user } = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    await user.selectOptions(consistencySelect(), 'ONE');
+    await typeQuery(user, 'INSERT INTO ks.t (k) VALUES (1); SELECT * FROM ks.t');
+    await execute(user);
+    await user.click(await screen.findByRole('button', { name: 'Next page' }));
+
+    await waitFor(() => expect(sent(api)).toHaveLength(3));
+    expect(sent(api).map((b) => b.consistency)).toEqual(['ONE', 'ONE', 'ONE']);
+    expect(sent(api)[2]).toMatchObject({ query: 'SELECT * FROM ks.t', pagingState: 'page-2' });
+  });
+
+  it('pages with the level the run started with, even if the choice changed since', async () => {
+    const api = routes();
+    const { user } = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    await user.selectOptions(consistencySelect(), 'QUORUM');
+    await typeQuery(user, 'SELECT * FROM ks.t');
+    await execute(user);
+    const next = await screen.findByRole('button', { name: 'Next page' });
+    await user.selectOptions(consistencySelect(), 'ALL');
+    await user.click(next);
+
+    await waitFor(() => expect(sent(api)).toHaveLength(2));
+    expect(sent(api).map((b) => b.consistency)).toEqual(['QUORUM', 'QUORUM']);
+  });
+
+  it("shows the level in the report when it differs from the profile's", async () => {
+    routes();
+    const { user } = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    await user.selectOptions(consistencySelect(), 'ONE');
+    await typeQuery(user, 'SELECT * FROM ks.t');
+    await execute(user);
+
+    const badge = await within(report()).findByTitle("Ran at ONE; the profile's level is LOCAL_QUORUM");
+    expect(badge).toHaveTextContent('ONE');
+  });
+
+  it('sends the serial consistency and shows it for a lightweight transaction', async () => {
+    const api = routes();
+    const { user } = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    await user.selectOptions(serialSelect(), 'LOCAL_SERIAL');
+    await typeQuery(user, 'INSERT INTO ks.t (k) VALUES (1) IF NOT EXISTS');
+    await execute(user);
+
+    await waitFor(() => expect(sent(api)).toHaveLength(1));
+    expect(sent(api)[0]).toMatchObject({ serialConsistency: 'LOCAL_SERIAL' });
+    expect(sent(api)[0]).not.toHaveProperty('consistency');
+    expect(await within(report()).findByText('serial LOCAL_SERIAL')).toBeInTheDocument();
+    // At the profile's level: no consistency badge.
+    expect(within(report()).queryByTitle(/^Ran at/)).not.toBeInTheDocument();
+  });
+
+  it('goes back to the profile default when reset', async () => {
+    const api = routes();
+    const { user } = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    await user.selectOptions(consistencySelect(), 'ONE');
+    await user.selectOptions(consistencySelect(), 'Profile default (LOCAL_QUORUM)');
+    await typeQuery(user, 'SELECT * FROM ks.t');
+    await execute(user);
+
+    await waitFor(() => expect(sent(api)).toHaveLength(1));
+    expect(sent(api)[0]).not.toHaveProperty('consistency');
+    expect(sessionStorage.getItem('kassandra.cqlConsistency')).toBeNull();
+  });
+
+  it('is remembered for the tab, and reset when the tab connects to another profile', async () => {
+    routes();
+    const { user, unmount } = renderWithProviders(
+      <CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />,
+    );
+    await user.selectOptions(consistencySelect(), 'EACH_QUORUM');
+    await user.selectOptions(serialSelect(), 'LOCAL_SERIAL');
+    unmount();
+
+    // Mounted again in the same tab, connected to the same profile.
+    const again = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    expect(consistencySelect()).toHaveValue('EACH_QUORUM');
+    expect(serialSelect()).toHaveValue('LOCAL_SERIAL');
+
+    again.rerender(<CqlEditor profileName="dev" profileConsistency="ONE" />);
+    await waitFor(() => expect(consistencySelect()).toHaveValue(''));
+    expect(serialSelect()).toHaveValue('');
+    expect(within(consistencySelect()).getByRole('option', { name: 'Profile default (ONE)' })).toBeInTheDocument();
+
+    // Back on the first profile, the choice made for it is gone too.
+    again.rerender(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    expect(consistencySelect()).toHaveValue('');
   });
 });

@@ -15,12 +15,14 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import { useSelection } from '../state/selection.js';
 import { useCqlDraft } from '../state/cqlDraft.js';
+import { useCqlConsistencyStore } from '../state/cqlConsistency.js';
 import { verifyApiMock } from './api.js';
 
 // Initial state of every Zustand store, to restore after each test.
 const stores = [
   [useSelection, useSelection.getState()],
   [useCqlDraft, useCqlDraft.getState()],
+  [useCqlConsistencyStore, useCqlConsistencyStore.getState()],
 ] as const;
 
 if (typeof window !== 'undefined') {

@@ -68,7 +68,7 @@ describe('read-only connection profiles', () => {
 
     it('reports it in the connection status', async () => {
       const { json } = await call('GET', '/api/profiles/status');
-      expect(json.data).toEqual({ connected: true, profileName: 'prod', keyspace: 'ks', readOnly: true });
+      expect(json.data).toEqual({ connected: true, profileName: 'prod', keyspace: 'ks', readOnly: true, consistency: 'LOCAL_ONE' });
     });
 
     it('runs SELECT, USE and LIST statements', async () => {
@@ -179,6 +179,12 @@ describe('read-only connection profiles', () => {
       expect(status).toBe(200);
       expect(executed().some((q) => q.startsWith('INSERT INTO "ks"."t"'))).toBe(true);
     });
+  });
+
+  it("reports the profile's consistency level in the connection status", async () => {
+    connectAs({ consistency_level: 'EACH_QUORUM' });
+    const { json } = await call('GET', '/api/profiles/status');
+    expect(json.data.consistency).toBe('EACH_QUORUM');
   });
 
   it('reports a disconnected tab as not read-only', async () => {
