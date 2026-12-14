@@ -252,7 +252,13 @@ async function establish(
   return {
     ok: true,
     message: `Connected to ${profile.hosts.join(', ')}`,
-    status: { connected: true, profileName: profile.name, keyspace, readOnly: profile.read_only },
+    status: {
+      connected: true,
+      profileName: profile.name,
+      keyspace,
+      readOnly: profile.read_only,
+      consistency: profileConsistency(profile),
+    },
   };
 }
 
@@ -278,5 +284,6 @@ export function status(): ConnectionStatus {
     profileName: active.profile.name,
     keyspace: active.keyspace,
     readOnly: active.profile.read_only,
+    consistency: profileConsistency(active.profile),
   };
 }

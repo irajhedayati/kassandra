@@ -17,14 +17,24 @@
  * History: each run is recorded once it ends (text, parameters, statement count,
  * outcome, total duration); Next page is not a new run and records nothing.
  *
+ * Consistency: the selectors next to Execute Query override the profile's level
+ * (and the serial consistency of lightweight transactions) for every statement
+ * of a run and its Next page; the choice is kept per tab and reset when the tab
+ * connects to another profile (state/cqlConsistency.ts). The report shows the
+ * level of each statement that ran at one other than the profile's.
+ *
  * Owned by the cql lane.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import {
+  CONSISTENCY_LEVELS,
+  SERIAL_CONSISTENCY_LEVELS,
   extractParamNames,
   formatCql,
   splitCqlStatements,
+  type ConsistencyLevel,
+  type SerialConsistencyLevel,
   type QueryHistoryOutcome,
   type QueryHistoryParam,
   type QueryResponse,
@@ -42,6 +52,7 @@ import { HistoryDialog } from '../Dialogs/HistoryDialog.js';
 import { registerCqlCompletionProvider } from './cqlCompletion.js';
 import { useMonacoTheme } from '../../state/appearance.js';
 import { formatDuration } from '../../utils/time.js';
+import { useCqlConsistency } from '../../state/cqlConsistency.js';
 
 const DEFAULT_PAGE_SIZE = 100;
 
@@ -50,8 +61,24 @@ interface ExecInfo {
   durationMs: number;
 }
 
-export function CqlEditor() {
+/** The overrides a run was started with; Next page reuses them. */
+interface RunLevels {
+  consistency: ConsistencyLevel | null;
+  serialConsistency: SerialConsistencyLevel | null;
+}
+
+interface Props {
+  /** The connected profile, whose level applies when no override is chosen. */
+  profileName?: string | null;
+  profileConsistency?: ConsistencyLevel;
+}
+
+export function CqlEditor({ profileName = null, profileConsistency }: Props = {}) {
   const monacoTheme = useMonacoTheme();
+  const levels = useCqlConsistency(profileName);
+  const levelsRef = useRef<RunLevels>(levels);
+  levelsRef.current = levels;
+  const runLevelsRef = useRef<RunLevels>({ consistency: null, serialConsistency: null });
   const [collapsed, setCollapsed] = useState(false);
   const [query, setQuery] = useState<string>('');
   // Rows of the SELECT statement, if any, and where it sits in `runs` (for paging).
@@ -110,8 +137,16 @@ export function CqlEditor() {
     const params = Object.fromEntries(
       extractParamNames(text).map((n) => [n, { type: types[n] ?? 'text', value: values[n] ?? '' }]),
     );
+    const { consistency, serialConsistency } = runLevelsRef.current;
     try {
-      return await execCql({ query: text, pageSize: DEFAULT_PAGE_SIZE, pagingState: ps, params });
+      return await execCql({
+        query: text,
+        pageSize: DEFAULT_PAGE_SIZE,
+        pagingState: ps,
+        params,
+        ...(consistency ? { consistency } : {}),
+        ...(serialConsistency ? { serialConsistency } : {}),
+      });
     } catch (err) {
       return { success: false, message: err instanceof Error ? err.message : String(err) };
     }
@@ -128,6 +163,7 @@ export function CqlEditor() {
 
     const text = queryRef.current;
     const params = currentParams(text);
+    runLevelsRef.current = { ...levelsRef.current };
     const statements = splitCqlStatements(text);
     if (statements.length === 0) {
       setRuns([]);
@@ -164,7 +200,7 @@ export function CqlEditor() {
           setRuns((prev) =>
             prev.map((r, i) =>
               i === pos
-                ? { ...r, status: 'failed', detail: res.message }
+                ? { ...r, status: 'failed', detail: res.message, ...levelsOf(res) }
                 : i > pos
                   ? { ...r, status: 'skipped' }
                   : r,
@@ -172,7 +208,7 @@ export function CqlEditor() {
           );
           break;
         }
-        updateRun(pos, { status: 'success', detail: describeSuccess(statement.command, res) });
+        updateRun(pos, { status: 'success', detail: describeSuccess(statement.command, res), ...levelsOf(res) });
         if (statement.command === 'SELECT') {
           setResult(res);
           setPagingState(res.pagingState);
@@ -212,11 +248,11 @@ export function CqlEditor() {
     try {
       const res = await execStatement(run.statement.text, pagingState);
       if (res.success) {
-        updateRun(selectPos!, { status: 'success', detail: describeSuccess('SELECT', res) });
+        updateRun(selectPos!, { status: 'success', detail: describeSuccess('SELECT', res), ...levelsOf(res) });
         setResult(res);
         setPagingState(res.pagingState);
       } else {
-        updateRun(selectPos!, { status: 'failed', detail: res.message });
+        updateRun(selectPos!, { status: 'failed', detail: res.message, ...levelsOf(res) });
         setPagingState(null);
       }
     } finally {
@@ -327,6 +363,36 @@ export function CqlEditor() {
           >
             History
           </button>
+          <select
+            aria-label="Consistency level"
+            title="Consistency level of every statement in the run (and Next page)"
+            value={levels.consistency ?? ''}
+            onChange={(e) => levels.setConsistency((e.target.value || null) as ConsistencyLevel | null)}
+            className={SELECT_CLASS}
+          >
+            <option value="">Profile default{profileConsistency ? ` (${profileConsistency})` : ''}</option>
+            {CONSISTENCY_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Serial consistency"
+            title="Serial consistency of lightweight transactions (INSERT, UPDATE or DELETE with IF)"
+            value={levels.serialConsistency ?? ''}
+            onChange={(e) =>
+              levels.setSerialConsistency((e.target.value || null) as SerialConsistencyLevel | null)
+            }
+            className={`${SELECT_CLASS} text-xs`}
+          >
+            <option value="">Serial default</option>
+            {SERIAL_CONSISTENCY_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             onClick={onExecute}
@@ -388,7 +454,7 @@ export function CqlEditor() {
             </div>
           )}
 
-          <CqlExecutionReport runs={runs} />
+          <CqlExecutionReport runs={runs} profileConsistency={profileConsistency} />
 
           <CqlResults result={result} />
 
@@ -413,4 +479,15 @@ export function CqlEditor() {
       {historyOpen && <HistoryDialog onClose={() => setHistoryOpen(false)} />}
     </div>
   );
+}
+
+const SELECT_CLASS =
+  'rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50';
+
+/** The levels a statement ran at, as the server reports them. */
+function levelsOf(res: QueryResponse): Pick<StatementRun, 'consistency' | 'serialConsistency'> {
+  return {
+    ...(res.consistency ? { consistency: res.consistency } : {}),
+    ...(res.serialConsistency ? { serialConsistency: res.serialConsistency } : {}),
+  };
 }

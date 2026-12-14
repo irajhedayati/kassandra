@@ -123,6 +123,8 @@ export interface ConnectionStatus {
   keyspace: string | null;
   /** The connected profile is read-only (see `ConnectionProfile.read_only`); false when not connected. */
   readOnly: boolean;
+  /** The consistency level statements run at unless a request overrides it; absent when not connected. */
+  consistency?: ConsistencyLevel;
 }
 
 export const DEFAULT_PROFILE: ConnectionProfile = {
