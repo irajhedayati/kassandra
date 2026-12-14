@@ -402,6 +402,10 @@ You can use it before selecting a table, including to create keyspaces or tables
    Use **Next page** when more results are available.
 5. The line under the results shows when the run started and how long it took.
 
+When the editor is too narrow for its toolbar, **Format CQL**, **Save query**, **Saved queries** and **History** move
+into the **⋯** menu next to **Execute Query**, and if that is not enough the consistency selectors follow as submenus.
+**Execute Query** and **Next page** always stay in the toolbar.
+
 ![Executing queries in the CQL Editor](3.cql-editor.gif)
 
 #### Running multiple statements
