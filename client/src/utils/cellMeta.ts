@@ -2,7 +2,7 @@
  * TTL and write time of data browser cells (the `meta` the server returns
  * beside the rows when the TTL / write time toggle is on).
  */
-import type { CellMeta, ColumnInfo, Row, RowMeta } from '@kassandra/shared';
+import type { CellMeta, ColumnInfo, Row } from '@kassandra/shared';
 
 const pad = (n: number, width = 2) => String(n).padStart(width, '0');
 
@@ -64,32 +64,4 @@ export function rowKeyOf(columns: ColumnInfo[], row: Row): string {
       .filter((c) => c.kind === 'partition_key' || c.kind === 'clustering')
       .map((c) => row[c.name] ?? null),
   );
-}
-
-/**
- * The columns and rows to copy with the toggle on: `<column>.ttl` (seconds) and
- * `<column>.writetime` (microseconds since the epoch) after each column in
- * `withMeta`, empty for a cell that has none.
- */
-export function withMetaColumns(
-  columns: string[],
-  rows: Row[],
-  withMeta: ReadonlySet<string>,
-  metaOf: (row: Row) => RowMeta | undefined,
-): { columns: string[]; rows: Row[] } {
-  const out = columns.flatMap((c) => (withMeta.has(c) ? [c, `${c}.ttl`, `${c}.writetime`] : [c]));
-  return {
-    columns: out,
-    rows: rows.map((row) => {
-      const meta = metaOf(row);
-      const copy: Row = {};
-      for (const c of columns) {
-        copy[c] = row[c] ?? null;
-        if (!withMeta.has(c)) continue;
-        copy[`${c}.ttl`] = meta?.[c]?.ttl ?? null;
-        copy[`${c}.writetime`] = meta?.[c]?.writetime ?? null;
-      }
-      return copy;
-    }),
-  };
 }

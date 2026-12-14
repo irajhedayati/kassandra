@@ -75,6 +75,12 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `cassandra/repository.ts`; row CRUD using prepared statements; paging-state is base64-encoded for the wire.
   `readRows` with `withTtlWritetime` also selects `TTL`/`WRITETIME` of the columns `supportsTtlWritetime()` (shared)
   accepts and returns them as `QueryResult.meta`, one entry per row, beside the rows rather than in them.
+- `export/stream.ts`; file export: `streamExport()` reads the first page before sending anything (so a bad request is
+  still a JSON `{ success: false, message }`), then sets the attachment headers (`<keyspace>.<table>-<yyyy-mm-dd>.<ext>`)
+  and writes each 1,000-row page through the shared row encoder as it arrives, honouring back-pressure and `maxRows`. It
+  stops paging when the client disconnects, and destroys the response if a later page fails. Used by
+  `POST /api/data/:ks/:t/export` (filters, `columns`, `withTtlWritetime`) and `POST /api/cql/export` (exactly one
+  `SELECT`, so read-only profiles may export).
 - `config/repository.ts`; `ConfigRepository`, the interface every config backend implements: domain operations (profiles, last connection, favorites, saved queries, table metadata, query history) plus `migrate()`, version, snapshot export/import and a cross-process lock. `config/repository.contract.ts` is the test suite each backend must pass. `config/registry.ts`; named backends (`file`, `sqlite`, plus `registerStorageBackend()`), `getRepository()` returns the active one.
 - `config/storage.ts`; `ConfigStorage`, the key -> JSON-document layer under `DocumentRepository` (`config/documentRepository.ts`: `config` + `tables/*` + `history/*` documents, the default `file` backend, and any future document store). `config/storage.contract.ts` is its test suite.
 - `config/location.ts`; where the config lives: `KASSANDRA_HOME`, else the path saved by the Configuration page in
@@ -137,4 +143,5 @@ legacy/  ; original Python/Streamlit app (reference only)
   from `@kassandra/shared`.
 - **Row encoding**; `shared/src/row-encoding.ts` turns rows into MD, CSV, TSV, JSON or NDJSON text, for the copy
   buttons (`CopyBar`) and file export alike. `createRowEncoder()` streams (`header()`, `rows(batch)` per batch,
-  `footer()`), and any batching gives the same text as the one-shot `encodeRows()`.
+  `footer()`), and any batching gives the same text as the one-shot `encodeRows()`. `withMetaColumns()` adds the
+  `<column>.ttl` / `<column>.writetime` columns for Copy and export alike.

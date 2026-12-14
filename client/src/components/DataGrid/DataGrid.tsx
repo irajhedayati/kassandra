@@ -35,7 +35,7 @@ import type {
   Row,
   RowMeta,
 } from '@kassandra/shared';
-import { rootCqlType, supportsTtlWritetime } from '@kassandra/shared';
+import { rootCqlType, supportsTtlWritetime, withMetaColumns } from '@kassandra/shared';
 import { readRows } from '../../api/data.js';
 import { getSchema } from '../../api/schema.js';
 import { getMetadata } from '../../api/metadata.js';
@@ -53,7 +53,6 @@ import {
   formatTtl,
   formatWritetime,
   rowKeyOf,
-  withMetaColumns,
 } from '../../utils/cellMeta.js';
 
 interface Props {

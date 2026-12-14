@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { Row } from './types/query.js';
-import { ROW_FORMATS, cellText, createRowEncoder, encodeRows, type RowFormat } from './row-encoding.js';
+import type { Row, RowMeta } from './types/query.js';
+import {
+  ROW_FORMATS,
+  cellText,
+  createRowEncoder,
+  encodeRows,
+  metaColumnNames,
+  withMetaColumns,
+  type RowFormat,
+} from './row-encoding.js';
 
 const columns = ['k', 'name', 'tags', 'addr', 'data', 'ts', 'note'];
 const rows: Row[] = [
@@ -148,5 +156,35 @@ describe('createRowEncoder', () => {
     const outB = b.header() + b.rows([{ k: 3 }]) + b.footer();
     expect(JSON.parse(outA)).toEqual([{ k: 1 }, { k: 2 }]);
     expect(JSON.parse(outB)).toEqual([{ k: 3 }]);
+  });
+});
+
+describe('withMetaColumns', () => {
+  const micros = '1765116185123456';
+
+  it('adds <column>.ttl and <column>.writetime after each column with metadata', () => {
+    const rows: Row[] = [
+      { k: 1, c: 1, v: 'a' },
+      { k: 1, c: 2, v: null },
+    ];
+    const meta: RowMeta[] = [{ v: { ttl: 60, writetime: micros } }, { v: { ttl: null, writetime: null } }];
+
+    const out = withMetaColumns(['k', 'c', 'v'], rows, new Set(['v']), (_row, i) => meta[i]);
+
+    expect(out.columns).toEqual(['k', 'c', 'v', 'v.ttl', 'v.writetime']);
+    expect(out.columns).toEqual(metaColumnNames(['k', 'c', 'v'], new Set(['v'])));
+    expect(out.rows).toEqual([
+      { k: 1, c: 1, v: 'a', 'v.ttl': 60, 'v.writetime': micros },
+      { k: 1, c: 2, v: null, 'v.ttl': null, 'v.writetime': null },
+    ]);
+  });
+
+  it('leaves the metadata columns empty for a row without metadata', () => {
+    const out = withMetaColumns(['k', 'v'], [{ k: 1, v: 'a' }], new Set(['v']), () => undefined);
+    expect(out.rows).toEqual([{ k: 1, v: 'a', 'v.ttl': null, 'v.writetime': null }]);
+  });
+
+  it('only adds them for the listed columns that have metadata', () => {
+    expect(metaColumnNames(['k', 'v'], new Set(['v', 'hidden']))).toEqual(['k', 'v', 'v.ttl', 'v.writetime']);
   });
 });

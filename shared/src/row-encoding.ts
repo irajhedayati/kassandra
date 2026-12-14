@@ -15,11 +15,11 @@
  * MD, CSV, TSV and JSON separate lines with `\n` and have no final newline;
  * NDJSON ends every row, the last one included, with `\n`.
  */
-import type { Row } from './types/query.js';
+import type { Row, RowMeta } from './types/query.js';
 
-export type RowFormat = 'MD' | 'CSV' | 'TSV' | 'JSON' | 'NDJSON';
+export const ROW_FORMATS = ['MD', 'CSV', 'TSV', 'JSON', 'NDJSON'] as const;
 
-export const ROW_FORMATS: readonly RowFormat[] = ['MD', 'CSV', 'TSV', 'JSON', 'NDJSON'];
+export type RowFormat = (typeof ROW_FORMATS)[number];
 
 /** File extension and MIME type of each format. */
 export const ROW_FORMAT_FILE: Record<RowFormat, { extension: string; mimeType: string }> = {
@@ -123,4 +123,39 @@ export function createRowEncoder(format: RowFormat, columns: readonly string[]):
 export function encodeRows(format: RowFormat, columns: readonly string[], rows: readonly Row[]): string {
   const encoder = createRowEncoder(format, columns);
   return encoder.header() + encoder.rows(rows) + encoder.footer();
+}
+
+/**
+ * The column names with the data browser's TTL / write time toggle on:
+ * `<column>.ttl` and `<column>.writetime` after each column in `withMeta`.
+ */
+export function metaColumnNames(columns: readonly string[], withMeta: ReadonlySet<string>): string[] {
+  return columns.flatMap((c) => (withMeta.has(c) ? [c, `${c}.ttl`, `${c}.writetime`] : [c]));
+}
+
+/**
+ * The columns and rows to copy or export with the toggle on: `<column>.ttl`
+ * (seconds) and `<column>.writetime` (microseconds since the epoch) after each
+ * column in `withMeta`, null for a cell that has none.
+ */
+export function withMetaColumns(
+  columns: readonly string[],
+  rows: readonly Row[],
+  withMeta: ReadonlySet<string>,
+  metaOf: (row: Row, index: number) => RowMeta | undefined,
+): { columns: string[]; rows: Row[] } {
+  return {
+    columns: metaColumnNames(columns, withMeta),
+    rows: rows.map((row, i) => {
+      const meta = metaOf(row, i);
+      const copy: Row = {};
+      for (const c of columns) {
+        copy[c] = row[c] ?? null;
+        if (!withMeta.has(c)) continue;
+        copy[`${c}.ttl`] = meta?.[c]?.ttl ?? null;
+        copy[`${c}.writetime`] = meta?.[c]?.writetime ?? null;
+      }
+      return copy;
+    }),
+  };
 }

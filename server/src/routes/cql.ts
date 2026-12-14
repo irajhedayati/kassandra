@@ -3,7 +3,8 @@
  *
  * Routes (mounted at /api/cql):
  *
- *   POST / → body: CqlExecRequest → QueryResponse
+ *   POST /       → body: CqlExecRequest   → QueryResponse
+ *   POST /export → body: CqlExportRequest → file (streamed)
  *
  * Mirrors `legacy/src/database/connection.py:execute_cql`. Empty query
  * yields a success envelope with rows=[] and message='Empty query'.
@@ -16,11 +17,16 @@
  * profile's applies, as set on the connection); `serialConsistency` (SERIAL or
  * LOCAL_SERIAL) is passed only for conditional statements (`... IF ...`). The
  * response reports the levels used. An invalid body is a 400 (`success: false`).
+ *
+ * Export runs exactly one SELECT (anything else is a 400, so it is allowed on
+ * read-only profiles) and follows its paging to the end or `maxRows`, writing
+ * each page to the file as it arrives; see `export/stream.ts`.
  */
 import { Router } from 'express';
 import { z } from 'zod';
 import {
   CONSISTENCY_LEVELS,
+  ROW_FORMATS,
   SERIAL_CONSISTENCY_LEVELS,
   buildDeleteCountQuery,
   findReadOnlyViolation,
@@ -35,28 +41,40 @@ import {
 import { requireSession } from '../cassandra/state.js';
 import { coerceByType } from '../cassandra/repository.js';
 import { driverConsistency, profileConsistency } from '../cassandra/consistency.js';
+import { selectBaseName, sendExportError, streamExport } from '../export/stream.js';
 
 export const cqlRouter = Router();
 
 const MAX_ROWS = 100;
 
+const paramsSchema = z.record(z.string(), z.object({ type: z.string(), value: z.string() })).optional();
+const consistencySchema = z
+  .enum(CONSISTENCY_LEVELS, {
+    error: (issue) =>
+      `Unknown consistency level ${JSON.stringify(issue.input)}; use one of ${CONSISTENCY_LEVELS.join(', ')}`,
+  })
+  .optional();
+
 const ExecSchema = z.object({
   query: z.string(),
   pageSize: z.number().int().positive().optional(),
   pagingState: z.string().nullish(),
-  params: z.record(z.string(), z.object({ type: z.string(), value: z.string() })).optional(),
-  consistency: z
-    .enum(CONSISTENCY_LEVELS, {
-      error: (issue) =>
-        `Unknown consistency level ${JSON.stringify(issue.input)}; use one of ${CONSISTENCY_LEVELS.join(', ')}`,
-    })
-    .optional(),
+  params: paramsSchema,
+  consistency: consistencySchema,
   serialConsistency: z
     .enum(SERIAL_CONSISTENCY_LEVELS, {
       error: (issue) =>
         `Unknown serial consistency level ${JSON.stringify(issue.input)}; use ${SERIAL_CONSISTENCY_LEVELS.join(' or ')}`,
     })
     .optional(),
+});
+
+const ExportSchema = z.object({
+  query: z.string(),
+  params: paramsSchema,
+  consistency: consistencySchema,
+  format: z.enum(ROW_FORMATS),
+  maxRows: z.number().int().positive().optional(),
 });
 
 /** The first problem with a request body, as one line. */
@@ -100,26 +118,13 @@ cqlRouter.post('/', async (req, res, next) => {
       }
     }
 
-    // `:name` parameters are rewritten to positional `?` and bound as typed
-    // values via a prepared statement; never concatenated into the CQL.
-    const { cql, order } = toPositional(body.query);
-    const bound: unknown[] = [];
-    for (const name of order) {
-      const p = body.params?.[name];
-      if (!p) {
-        const missing: QueryResponse = { success: false, message: `Missing value for parameter :${name}` };
-        res.json(missing);
-        return;
-      }
-      try {
-        bound.push(coerceByType(p.type, p.value));
-      } catch (coerceErr) {
-        const message = coerceErr instanceof Error ? coerceErr.message : String(coerceErr);
-        const invalid: QueryResponse = { success: false, message: `Parameter :${name}: ${message}` };
-        res.json(invalid);
-        return;
-      }
+    const binding = bindParams(body.query, body.params);
+    if ('message' in binding) {
+      const invalid: QueryResponse = { success: false, message: binding.message };
+      res.json(invalid);
+      return;
     }
+    const { cql, bound, order } = binding;
 
     type ExecOptions = {
       prepare: boolean;
@@ -170,12 +175,7 @@ cqlRouter.post('/', async (req, res, next) => {
         ? result.rows.slice(0, MAX_ROWS).map((r) => normalizeRow(r))
         : [];
 
-      const rawPageState = result.rawPageState ?? null;
-      const pagingStateB64 = rawPageState
-        ? Buffer.from(rawPageState).toString('base64')
-        : typeof result.pageState === 'string' && result.pageState.length > 0
-        ? Buffer.from(result.pageState, 'hex').toString('base64')
-        : null;
+      const pagingStateB64 = pagingStateOf(result);
 
       const payload: QueryResponse = {
         success: true,
@@ -199,6 +199,89 @@ cqlRouter.post('/', async (req, res, next) => {
     }
   } catch (err) {
     next(err);
+  }
+});
+
+type Params = Record<string, { type: string; value: string }> | undefined;
+
+/**
+ * `:name` parameters are rewritten to positional `?` and bound as typed
+ * values via a prepared statement; never concatenated into the CQL.
+ */
+function bindParams(
+  query: string,
+  params: Params,
+): { cql: string; bound: unknown[]; order: string[] } | { message: string } {
+  const { cql, order } = toPositional(query);
+  const bound: unknown[] = [];
+  for (const name of order) {
+    const p = params?.[name];
+    if (!p) return { message: `Missing value for parameter :${name}` };
+    try {
+      bound.push(coerceByType(p.type, p.value));
+    } catch (coerceErr) {
+      const message = coerceErr instanceof Error ? coerceErr.message : String(coerceErr);
+      return { message: `Parameter :${name}: ${message}` };
+    }
+  }
+  return { cql, bound, order };
+}
+
+/** The driver's paging state of a result, base64-encoded, or null after the last page. */
+function pagingStateOf(result: { pageState?: string | Buffer | null; rawPageState?: Buffer | null }): string | null {
+  const rawPageState = result.rawPageState ?? null;
+  if (rawPageState) return Buffer.from(rawPageState).toString('base64');
+  if (typeof result.pageState === 'string' && result.pageState.length > 0) {
+    return Buffer.from(result.pageState, 'hex').toString('base64');
+  }
+  return null;
+}
+
+const badRequest = (message: string) => Object.assign(new Error(message), { status: 400 });
+
+cqlRouter.post('/export', async (req, res) => {
+  try {
+    const parsedBody = ExportSchema.safeParse(req.body);
+    if (!parsedBody.success) throw badRequest(describeIssue(parsedBody.error));
+    const body = parsedBody.data;
+    const ctx = requireSession();
+
+    // Only a SELECT reads rows; refusing anything else also keeps read-only
+    // profiles read-only without a separate check.
+    const statements = splitCqlStatements(body.query);
+    if (statements.length !== 1 || statements[0]!.command !== 'SELECT') {
+      throw badRequest('Only a single SELECT statement can be exported.');
+    }
+
+    const binding = bindParams(statements[0]!.text, body.params);
+    if ('message' in binding) throw badRequest(binding.message);
+    const { cql, bound, order } = binding;
+    const consistency = body.consistency ? driverConsistency(body.consistency) : undefined;
+
+    await streamExport(res, {
+      format: body.format,
+      baseName: selectBaseName(cql, ctx.keyspace),
+      ...(body.maxRows === undefined ? {} : { maxRows: body.maxRows }),
+      fetchPage: async (pagingState, fetchSize) => {
+        const result = (await ctx.client.execute(cql, bound, {
+          prepare: order.length > 0,
+          fetchSize,
+          ...(pagingState ? { pageState: Buffer.from(pagingState, 'base64') } : {}),
+          ...(consistency === undefined ? {} : { consistency }),
+        })) as {
+          rows?: unknown[];
+          columns?: { name: string }[] | null;
+          pageState?: string | Buffer | null;
+          rawPageState?: Buffer | null;
+        };
+        const rows = Array.isArray(result.rows) ? result.rows.map((r) => normalizeRow(r)) : [];
+        // The result's column list holds even when the page is empty.
+        const columns = result.columns?.map((c) => c.name) ?? Object.keys(rows[0] ?? {});
+        return { columns, rows, pagingState: pagingStateOf(result) };
+      },
+    });
+  } catch (err) {
+    sendExportError(res, err);
   }
 });
 

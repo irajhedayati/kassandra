@@ -7,6 +7,7 @@
  *   POST   /:ks/:t/rows/insert  → body: { values: Row }                       → QueryResponse (rows: [stored row])
  *   PUT    /:ks/:t/rows         → body: { keys, updates, mapChanges? }        → QueryResponse (rows: [stored row])
  *   DELETE /:ks/:t/rows         → body: { keys }                              → QueryResponse
+ *   POST   /:ks/:t/export       → body: DataExportRequest                     → file (streamed)
  *
  * All routes:
  *   - Call `requireSession()` first; the write routes call `requireWritableSession()`,
@@ -15,13 +16,27 @@
  *   - On success, return a QueryResponse envelope (`success: true|false`).
  *   - On unhandled error, return `{ success: false, message }` with the error's
  *     status (default 500). The shape matches QueryResponse, NOT ApiErr.
+ *
+ * Export reads the table page by page with the applied `filters` and writes
+ * the chosen `columns` (all by default, in the given order) in `format`; see
+ * `export/stream.ts`. With `withTtlWritetime`, `<column>.ttl` and
+ * `<column>.writetime` follow each eligible column, as in Copy. It is a read,
+ * so read-only profiles may export.
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { QueryResponse, Row } from '@kassandra/shared';
+import {
+  ROW_FORMATS,
+  metaColumnNames,
+  supportsTtlWritetime,
+  withMetaColumns,
+  type QueryResponse,
+  type Row,
+} from '@kassandra/shared';
 import { requireSession, requireWritableSession } from '../cassandra/state.js';
 import { getTableSchema } from '../cassandra/schema.js';
 import { CassandraRepository } from '../cassandra/repository.js';
+import { sendExportError, streamExport } from '../export/stream.js';
 
 export const dataRouter = Router();
 
@@ -52,6 +67,14 @@ const readBodySchema = z.object({
   pagingState: z.string().nullable().optional(),
   filters: z.array(filterConditionSchema).optional(),
   withTtlWritetime: z.boolean().optional(),
+});
+
+const exportBodySchema = z.object({
+  format: z.enum(ROW_FORMATS),
+  columns: z.array(z.string()).min(1).optional(),
+  filters: z.array(filterConditionSchema).optional(),
+  withTtlWritetime: z.boolean().optional(),
+  maxRows: z.number().int().positive().optional(),
 });
 
 const insertBodySchema = z.object({
@@ -195,3 +218,47 @@ dataRouter.delete(
     };
   }),
 );
+
+dataRouter.post('/:keyspace/:table/export', async (req, res) => {
+  try {
+    const { keyspace, table } = paramsKsT(req);
+    const parsed = exportBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const message = issue ? `${issue.path.join('.') || 'body'}: ${issue.message}` : 'Invalid request';
+      throw Object.assign(new Error(message), { status: 400 });
+    }
+    const body = parsed.data;
+    const ctx = requireSession();
+    const schema = await getTableSchema(ctx.client, keyspace, table);
+
+    const columns = body.columns ?? schema.columns.map((c) => c.name);
+    const unknown = columns.find((name) => !schema.columns.some((c) => c.name === name));
+    if (unknown !== undefined) {
+      throw Object.assign(new Error(`Unknown column: ${unknown}`), { status: 400 });
+    }
+    const eligible = body.withTtlWritetime
+      ? new Set(schema.columns.filter((c) => supportsTtlWritetime(c) && columns.includes(c.name)).map((c) => c.name))
+      : new Set<string>();
+    const header = metaColumnNames(columns, eligible);
+
+    const repo = new CassandraRepository(ctx.client);
+    await streamExport(res, {
+      format: body.format,
+      baseName: `${keyspace}.${table}`,
+      ...(body.maxRows === undefined ? {} : { maxRows: body.maxRows }),
+      fetchPage: async (pagingState, fetchSize) => {
+        const result = await repo.readRows(schema, {
+          pageSize: fetchSize,
+          pagingState,
+          filters: body.filters ?? [],
+          withTtlWritetime: eligible.size > 0,
+        });
+        const out = withMetaColumns(columns, result.rows, eligible, (_row, i) => result.meta?.[i]);
+        return { columns: header, rows: out.rows, pagingState: result.pagingState };
+      },
+    });
+  } catch (err) {
+    sendExportError(res, err);
+  }
+});

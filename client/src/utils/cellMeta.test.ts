@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { ColumnInfo, Row, RowMeta } from '@kassandra/shared';
+import type { ColumnInfo } from '@kassandra/shared';
 import {
   cellMetaTitle,
   formatTtl,
   formatWritetime,
   rowKeyOf,
-  withMetaColumns,
   writetimeMillis,
 } from './cellMeta.js';
 
@@ -62,28 +61,5 @@ describe('rowKeyOf', () => {
   it('identifies a row by its primary key only', () => {
     expect(rowKeyOf(columns, { k: 1, c: 2, v: 'a' })).toBe('[1,2]');
     expect(rowKeyOf(columns, { k: 1, c: 2, v: 'b' })).toBe(rowKeyOf(columns, { k: 1, c: 2, v: 'a' }));
-  });
-});
-
-describe('withMetaColumns', () => {
-  it('adds <column>.ttl and <column>.writetime after each column with metadata', () => {
-    const rows: Row[] = [
-      { k: 1, c: 1, v: 'a' },
-      { k: 1, c: 2, v: null },
-    ];
-    const meta: RowMeta[] = [{ v: { ttl: 60, writetime: micros } }, { v: { ttl: null, writetime: null } }];
-
-    const out = withMetaColumns(['k', 'c', 'v'], rows, new Set(['v']), (row) => meta[rows.indexOf(row)]);
-
-    expect(out.columns).toEqual(['k', 'c', 'v', 'v.ttl', 'v.writetime']);
-    expect(out.rows).toEqual([
-      { k: 1, c: 1, v: 'a', 'v.ttl': 60, 'v.writetime': micros },
-      { k: 1, c: 2, v: null, 'v.ttl': null, 'v.writetime': null },
-    ]);
-  });
-
-  it('leaves the metadata columns empty for a row without metadata', () => {
-    const out = withMetaColumns(['k', 'v'], [{ k: 1, v: 'a' }], new Set(['v']), () => undefined);
-    expect(out.rows).toEqual([{ k: 1, v: 'a', 'v.ttl': null, 'v.writetime': null }]);
   });
 });
