@@ -22,13 +22,15 @@ Streamlit are no longer needed to run the current application.
 - **Keyspace and table creation**: Create keyspaces and tables from guided dialogs with validation, built-in help, and a
   live CQL preview.
 - **Data browser**: Browse paginated rows, apply column filters (including map keys and values), sort and filter the
-  loaded page, copy rows as MD, CSV, TSV, or JSON, and open individual records in a details dialog.
+  loaded page, copy rows as MD, CSV, TSV, or JSON, export the whole table or filtered view to a file, and open
+  individual records in a details dialog.
 - **Schema-driven forms**: Generate INSERT and UPDATE statements for review and execution in the CQL editor, with
   type-aware inputs and entry-by-entry editors for map, list, and set columns.
 - **Record deletion**: Delete a selected row after confirmation.
 - **Prepared statements**: Values are always bound as parameters, never pasted into the CQL text.
 - **CQL editor**: Write queries with syntax highlighting and completion, run several `;`-separated statements one by
-  one with a per-statement report, page through results, copy them, and see when they ran and how long they took.
+  one with a per-statement report, page through results, copy or export them, and see when they ran and how long they
+  took.
 - **CQL formatting**: Reformat a query for readability with one click.
 - **Saved parametrized queries**: Use `:name` placeholders bound as typed parameters, and save, reopen, edit, import,
   and export queries.
@@ -287,6 +289,13 @@ Click the **</>** button beside the keyspace selector to see the keyspace's `CRE
   the current page, do not query Cassandra, and reset when you switch tables. Use the filters above the grid to search
   the whole table.
 - **Copy**: **MD**, **CSV**, **TSV**, and **JSON** above the grid copy the rows to the clipboard.
+- **Export**: Next to **Copy**, downloads every page of the table, not just the one on screen, as **CSV**, **TSV**,
+  **JSON** (one array) or **NDJSON** (one object per line). It uses the applied filters and the shown columns (hidden
+  ones are left out), and with **TTL / write time** checked it adds the same `<column>.ttl` and `<column>.writetime`
+  columns as **Copy**; values are written as **Copy** writes them. Set a **Row limit** to stop early. While it runs,
+  the number of rows received so far is shown next to **Cancel**, which stops the download and the reading from
+  Cassandra. The file is named `<keyspace>.<table>-<yyyy-mm-dd>.<ext>`. The sort and the filters under the column
+  headers only apply to the page on screen, so the file doesn't follow them.
 - **TTL / write time**: Check it above the grid to see when each cell was written and when it expires. The current
   page is reloaded with `TTL()` and `WRITETIME()` of every column that has them, and a muted second line under each
   cell shows the write time in local time and the remaining TTL (`2h 14m`, or *none*); hover it for the exact values
@@ -533,6 +542,10 @@ parameter values out.
 
 The **Copy** buttons above the results table (**MD**, **CSV**, **TSV**, **JSON**) copy the displayed rows to the
 clipboard.
+
+**Export**, next to them, runs the `SELECT` again, with the same parameters and consistency level, and downloads every
+page of its result as **CSV**, **TSV**, **JSON** or **NDJSON**, with an optional **Row limit** and **Cancel**, as in
+the data browser. The file is named after the table the `SELECT` reads (`<keyspace>.<table>-<yyyy-mm-dd>.<ext>`).
 
 ### 5. Keyboard Shortcuts
 

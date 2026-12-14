@@ -8,6 +8,9 @@
  *   api.set('GET /api/profiles/status', ok({ ...status, readOnly: false })); // change a route mid-test
  *   expect(api.calls('POST /api/cql')[0]!.body).toEqual({ query: 'SELECT 1', ... });
  *
+ * A handler may also return a `Response` as it is, e.g. a streamed file from
+ * `streamedFile()`; `req.signal` is the request's abort signal.
+ *
  * Routes are `"<METHOD> <path>"`, matched on the path without its query string.
  * A request for a route that isn't listed rejects, and fails the test after it
  * ends with a message naming the request (the component may swallow the
@@ -24,6 +27,8 @@ export interface ApiRequest {
   url: string;
   /** Parsed JSON body, undefined when there is none. */
   body: unknown;
+  /** The request's abort signal, if it has one. */
+  signal?: AbortSignal;
 }
 
 export interface ApiReply {
@@ -31,7 +36,7 @@ export interface ApiReply {
   body: unknown;
 }
 
-export type ApiHandler = ApiReply | ((req: ApiRequest) => ApiReply | Promise<ApiReply>);
+export type ApiHandler = ApiReply | ((req: ApiRequest) => ApiReply | Response | Promise<ApiReply | Response>);
 
 /** A successful `ApiOk<T>` reply (`{ ok: true, data }`), as most routes send. */
 export function ok<T>(data: T): ApiReply {
@@ -46,6 +51,39 @@ export function apiError(message: string, status = 400): ApiReply {
 /** A `QueryResponse` reply, as the data and CQL routes send (no `ok` envelope). */
 export function queryResult(response: QueryResponse, status = 200): ApiReply {
   return { status, body: response };
+}
+
+/**
+ * A file the server streams (an export): `send` writes the next chunk, `end`
+ * finishes it and `fail` breaks it off. Aborting `signal` breaks it off as a
+ * real fetch does, with an `AbortError`.
+ */
+export function streamedFile(
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+): { response: Response; send(text: string): void; end(): void; fail(error?: Error): void } {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let open = true;
+  const stream = new ReadableStream<Uint8Array>({
+    start: (c) => {
+      controller = c;
+    },
+  });
+  const close = (error?: Error) => {
+    if (!open) return;
+    open = false;
+    if (error) controller.error(error);
+    else controller.close();
+  };
+  signal?.addEventListener('abort', () => close(new DOMException('The operation was aborted.', 'AbortError')));
+  return {
+    response: new Response(stream, { status: 200, headers }),
+    send: (text) => {
+      if (open) controller.enqueue(new TextEncoder().encode(text));
+    },
+    end: () => close(),
+    fail: (error = new TypeError('network error')) => close(error),
+  };
 }
 
 export interface ApiMock {
@@ -75,9 +113,10 @@ export function mockApi(routes: Record<string, ApiHandler> = {}): ApiMock {
       throw new Error(`Unexpected API request: ${method} ${url} (not in mockApi)`);
     }
     const body = typeof init.body === 'string' && init.body !== '' ? JSON.parse(init.body) : undefined;
-    const request: ApiRequest = { method, path, url, body };
+    const request: ApiRequest = { method, path, url, body, ...(init.signal ? { signal: init.signal } : {}) };
     requests.set(route, [...(requests.get(route) ?? []), request]);
     const reply = typeof handler === 'function' ? await handler(request) : handler;
+    if (reply instanceof Response) return reply;
     return new Response(JSON.stringify(reply.body), {
       status: reply.status ?? 200,
       headers: { 'content-type': 'application/json' },

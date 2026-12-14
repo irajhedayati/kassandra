@@ -43,6 +43,8 @@ import { ApiError } from '../../api/client.js';
 import { PaginationBar } from './PaginationBar.js';
 import { RowDetail } from './RowDetail.js';
 import { CopyBar } from '../CopyBar.js';
+import { ExportMenu } from '../ExportMenu.js';
+import type { ExportTarget } from '../../api/export.js';
 import { OptionDropdown } from '../OptionDropdown.js';
 import { applyGridView, type SortState } from '../../utils/gridView.js';
 import { buildFilterSelectCql } from '../../utils/cqlLiteral.js';
@@ -148,8 +150,8 @@ export function DataGrid({ keyspace, table }: Props) {
 
   const visibleColumns = useMemo<ColumnInfo[]>(() => {
     if (!schema) return [];
-    return schema.columns.filter((c) => !metadata[c.name]?.hide);
-  }, [schema]);
+    return schema.columns.filter((c) => !metadataQuery.data?.[c.name]?.hide);
+  }, [schema, metadataQuery.data]);
 
   // Filterable columns: every column in the table, partition keys first,
   // then everything else, each group sorted by name. Filtering on regular
@@ -216,6 +218,22 @@ export function DataGrid({ keyspace, table }: Props) {
     if (!withMeta) return { columns, rows: viewRows };
     return withMetaColumns(columns, viewRows, metaColumns, metaOf);
   }, [visibleColumns, viewRows, withMeta, metaColumns, metaOf]);
+
+  // Export reads every page on the server: the applied filters and the shown
+  // columns (plus TTL / write time when on), as Copy has them.
+  const exportTarget = useMemo<ExportTarget>(
+    () => ({
+      kind: 'table',
+      keyspace,
+      table,
+      request: {
+        columns: visibleColumns.map((c) => c.name),
+        filters,
+        ...(withMeta ? { withTtlWritetime: true } : {}),
+      },
+    }),
+    [keyspace, table, visibleColumns, filters, withMeta],
+  );
 
   // none → asc → desc → none
   const toggleSort = (column: string) =>
@@ -328,6 +346,11 @@ export function DataGrid({ keyspace, table }: Props) {
             TTL / write time
           </label>
           <CopyBar columns={copied.columns} rows={copied.rows} />
+          <ExportMenu
+            target={exportTarget}
+            disabled={visibleColumns.length === 0}
+            note="Every page, with the applied filters and the shown columns. The sort and column filters in the grid header only apply to the page on screen."
+          />
           <button
           type="button"
           onClick={() => {

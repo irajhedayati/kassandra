@@ -159,3 +159,46 @@ export function withMetaColumns(
     }),
   };
 }
+
+/**
+ * Counts the rows in the text of a `format` encoding as it arrives, chunk by
+ * chunk, however the text is split: call it with each chunk and it returns the
+ * rows seen so far. A row counts once the line break before it has arrived
+ * (MD, CSV, TSV), its opening `{` (JSON), or the line break that ends it
+ * (NDJSON). For a download's progress, where only the bytes are at hand.
+ *
+ * It relies on the encoders' layout: MD, CSV and TSV start every row with a
+ * line break (CSV's quoted cells may hold more), JSON starts every row with a
+ * line holding `{` after exactly two spaces (string values can't hold a line
+ * break), and NDJSON ends every row with one.
+ */
+export function createRowCounter(format: RowFormat): (chunk: string) => number {
+  let breaks = 0;
+  let quoted = false;
+  // JSON: spaces since the last line break, or -1 once the line has anything else.
+  let indent = -1;
+  let rows = 0;
+  return (chunk) => {
+    for (const ch of chunk) {
+      switch (format) {
+        case 'CSV':
+          if (ch === '"') quoted = !quoted;
+          else if (ch === '\n' && !quoted) breaks++;
+          break;
+        case 'JSON':
+          if (ch === '\n') indent = 0;
+          else if (ch === ' ' && indent >= 0) indent++;
+          else {
+            if (ch === '{' && indent === 2) rows++;
+            indent = -1;
+          }
+          break;
+        default:
+          if (ch === '\n') breaks++;
+      }
+    }
+    if (format === 'JSON') return rows;
+    // MD's header is two lines: its own break isn't a row's.
+    return format === 'MD' ? Math.max(0, breaks - 1) : breaks;
+  };
+}

@@ -16,6 +16,7 @@ import type { ConnectionStatus } from '@kassandra/shared';
 export * from '@testing-library/react';
 export { userEvent };
 export * from './api.js';
+export * from './downloads.js';
 
 /** A query client for one test: no retries, so a failed request shows up at once. */
 export function createTestQueryClient(): QueryClient {

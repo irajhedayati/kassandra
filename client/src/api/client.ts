@@ -26,6 +26,11 @@ function sessionId(): string {
   }
 }
 
+/** The headers that tie a request to this tab's connection, for requests made without `apiSend`. */
+export function sessionHeaders(): Record<string, string> {
+  return { [SESSION_HEADER]: sessionId() };
+}
+
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
     super(message);

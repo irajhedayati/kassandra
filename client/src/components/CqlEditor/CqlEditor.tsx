@@ -44,6 +44,7 @@ import { recordHistory } from '../../api/history.js';
 import { describeSuccess } from '../../utils/cqlReport.js';
 import { useCqlDraft } from '../../state/cqlDraft.js';
 import { CqlResults } from './CqlResults.js';
+import type { ExportTarget } from '../../api/export.js';
 import { CqlParams } from './CqlParams.js';
 import { CqlExecutionReport, type StatementRun } from './CqlExecutionReport.js';
 import { SaveQueryDialog } from '../Dialogs/SaveQueryDialog.js';
@@ -84,6 +85,8 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
   const [query, setQuery] = useState<string>('');
   // Rows of the SELECT statement, if any, and where it sits in `runs` (for paging).
   const [result, setResult] = useState<QueryResponse | null>(null);
+  // The SELECT behind `result`, as it ran, for Export.
+  const [exportTarget, setExportTarget] = useState<ExportTarget | null>(null);
   const [runs, setRuns] = useState<StatementRun[]>([]);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
   const [selectPos, setSelectPos] = useState<number | null>(null);
@@ -134,11 +137,16 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
     return extractParamNames(text).map((name) => ({ name, type: types[name] ?? 'text', value: values[name] ?? '' }));
   };
 
-  const execStatement = async (text: string, ps: string | null): Promise<QueryResponse> => {
+  /** The bound parameters of a statement, from the editor's values now. */
+  const paramsFor = (text: string): Record<string, { type: string; value: string }> => {
     const { types, values } = paramsRef.current;
-    const params = Object.fromEntries(
+    return Object.fromEntries(
       extractParamNames(text).map((n) => [n, { type: types[n] ?? 'text', value: values[n] ?? '' }]),
     );
+  };
+
+  const execStatement = async (text: string, ps: string | null): Promise<QueryResponse> => {
+    const params = paramsFor(text);
     const { consistency, serialConsistency } = runLevelsRef.current;
     try {
       return await execCql({
@@ -158,6 +166,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
   const runAll = useCallback(async () => {
     if (runningRef.current) return;
     setResult(null);
+    setExportTarget(null);
     setPagingState(null);
     setSelectPos(null);
     setExecInfo(null);
@@ -212,7 +221,16 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
         }
         updateRun(pos, { status: 'success', detail: describeSuccess(statement.command, res), ...levelsOf(res) });
         if (statement.command === 'SELECT') {
+          const { consistency } = runLevelsRef.current;
           setResult(res);
+          setExportTarget({
+            kind: 'cql',
+            request: {
+              query: statement.text,
+              params: paramsFor(statement.text),
+              ...(consistency ? { consistency } : {}),
+            },
+          });
           setPagingState(res.pagingState);
           setSelectPos(pos);
         }
@@ -494,7 +512,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
 
           <CqlExecutionReport runs={runs} profileConsistency={profileConsistency} />
 
-          <CqlResults result={result} />
+          <CqlResults result={result} exportTarget={exportTarget} />
 
           {execInfo && !running && (
             <p className="text-xs text-slate-500" data-testid="cql-status">
