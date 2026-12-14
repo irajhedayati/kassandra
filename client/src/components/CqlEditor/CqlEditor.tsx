@@ -25,7 +25,7 @@
  *
  * Owned by the cql lane.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import {
   CONSISTENCY_LEVELS,
@@ -53,6 +53,7 @@ import { registerCqlCompletionProvider } from './cqlCompletion.js';
 import { useMonacoTheme } from '../../state/appearance.js';
 import { formatDuration } from '../../utils/time.js';
 import { useCqlConsistency } from '../../state/cqlConsistency.js';
+import { ToolbarMenu, type ToolbarMenuItem } from './ToolbarMenu.js';
 
 const DEFAULT_PAGE_SIZE = 100;
 
@@ -103,6 +104,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
   paramsRef.current = { types: paramTypes, values: paramValues };
   const completionDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const pending = useCqlDraft((s) => s.pending);
   const clearPending = useCqlDraft((s) => s.clearPending);
 
@@ -308,96 +310,132 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
   const paramNames = extractParamNames(query);
   const hasMore = result?.success === true && result.hasMorePages && pagingState !== null;
 
+  const consistencyOptions = [
+    { value: '', label: `Profile default${profileConsistency ? ` (${profileConsistency})` : ''}` },
+    ...CONSISTENCY_LEVELS.map((level) => ({ value: level, label: level })),
+  ];
+  const serialOptions = [
+    { value: '', label: 'Serial default' },
+    ...SERIAL_CONSISTENCY_LEVELS.map((level) => ({ value: level, label: level })),
+  ];
+  const setConsistency = (value: string) => levels.setConsistency((value || null) as ConsistencyLevel | null);
+  const setSerialConsistency = (value: string) =>
+    levels.setSerialConsistency((value || null) as SerialConsistencyLevel | null);
+
+  // Collapse the toolbar as far as it takes to fit (see useToolbarFit): first
+  // the buttons move into the "⋯" menu, then the selectors too, as submenus.
+  // Execute Query and Next page always stay.
+  const fit = useToolbarFit(toolbarRef, [!collapsed && hasMore, running, profileConsistency ?? '']);
+  const buttonsInline = fit < 1;
+  const selectsInline = fit < 2;
+  const menuItems: ToolbarMenuItem[] = [
+    { kind: 'action', label: 'Format CQL', onSelect: onFormat, disabled: !query.trim(), title: FORMAT_TITLE },
+    { kind: 'action', label: 'Save query', onSelect: () => setSaveOpen(true), disabled: !query.trim() },
+    { kind: 'action', label: 'Saved queries', onSelect: () => setManageOpen(true) },
+    { kind: 'action', label: 'History', onSelect: () => setHistoryOpen(true), title: HISTORY_TITLE },
+    {
+      kind: 'choice',
+      label: 'Consistency level',
+      value: levels.consistency ?? '',
+      options: consistencyOptions,
+      onChange: setConsistency,
+    },
+    {
+      kind: 'choice',
+      label: 'Serial consistency',
+      value: levels.serialConsistency ?? '',
+      options: serialOptions,
+      onChange: setSerialConsistency,
+    },
+  ];
+  const menuShown = menuItems.filter((item) => item.kind === 'action' || !selectsInline);
+
   return (
     <div ref={containerRef} className="flex flex-col gap-3 px-6 py-3">
-      <div className="flex items-center justify-between">
+      <div ref={toolbarRef} className="flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="flex items-center gap-1.5 text-sm font-semibold text-slate-700"
+          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-slate-700"
           aria-expanded={!collapsed}
         >
           <span className={`inline-block transition-transform ${collapsed ? '-rotate-90' : ''}`}>▾</span>
           CQL Editor
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {!collapsed && hasMore && (
-            <button
-              type="button"
-              onClick={onNextPage}
-              disabled={running}
-              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
+            <button type="button" onClick={onNextPage} disabled={running} className={BUTTON_CLASS}>
               Next page
             </button>
           )}
-          <button
-            type="button"
-            onClick={onFormat}
-            disabled={!query.trim()}
-            title="Reformat the query without running or saving it"
-            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            Format CQL
-          </button>
-          <button
-            type="button"
-            onClick={() => setSaveOpen(true)}
-            disabled={!query.trim()}
-            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            Save query
-          </button>
-          <button
-            type="button"
-            onClick={() => setManageOpen(true)}
-            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
-          >
-            Saved queries
-          </button>
-          <button
-            type="button"
-            onClick={() => setHistoryOpen(true)}
-            title="Queries you ran with this connection profile"
-            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
-          >
-            History
-          </button>
-          <select
-            aria-label="Consistency level"
-            title="Consistency level of every statement in the run (and Next page)"
-            value={levels.consistency ?? ''}
-            onChange={(e) => levels.setConsistency((e.target.value || null) as ConsistencyLevel | null)}
-            className={SELECT_CLASS}
-          >
-            <option value="">Profile default{profileConsistency ? ` (${profileConsistency})` : ''}</option>
-            {CONSISTENCY_LEVELS.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Serial consistency"
-            title="Serial consistency of lightweight transactions (INSERT, UPDATE or DELETE with IF)"
-            value={levels.serialConsistency ?? ''}
-            onChange={(e) =>
-              levels.setSerialConsistency((e.target.value || null) as SerialConsistencyLevel | null)
-            }
-            className={`${SELECT_CLASS} text-xs`}
-          >
-            <option value="">Serial default</option>
-            {SERIAL_CONSISTENCY_LEVELS.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
+          {buttonsInline && (
+            <>
+              <button
+                type="button"
+                onClick={onFormat}
+                disabled={!query.trim()}
+                title={FORMAT_TITLE}
+                className={BUTTON_CLASS}
+              >
+                Format CQL
+              </button>
+              <button
+                type="button"
+                onClick={() => setSaveOpen(true)}
+                disabled={!query.trim()}
+                className={BUTTON_CLASS}
+              >
+                Save query
+              </button>
+              <button type="button" onClick={() => setManageOpen(true)} className={BUTTON_CLASS}>
+                Saved queries
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                title={HISTORY_TITLE}
+                className={BUTTON_CLASS}
+              >
+                History
+              </button>
+            </>
+          )}
+          {selectsInline && (
+            <>
+              <select
+                aria-label="Consistency level"
+                title="Consistency level of every statement in the run (and Next page)"
+                value={levels.consistency ?? ''}
+                onChange={(e) => setConsistency(e.target.value)}
+                className={SELECT_CLASS}
+              >
+                {consistencyOptions.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Serial consistency"
+                title="Serial consistency of lightweight transactions (INSERT, UPDATE or DELETE with IF)"
+                value={levels.serialConsistency ?? ''}
+                onChange={(e) => setSerialConsistency(e.target.value)}
+                className={`${SELECT_CLASS} text-xs`}
+              >
+                {serialOptions.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          {!buttonsInline && <ToolbarMenu items={menuShown} />}
           <button
             type="button"
             onClick={onExecute}
             disabled={running}
-            className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+            className="shrink-0 whitespace-nowrap rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {running ? 'Running…' : 'Execute Query'}
           </button>
@@ -481,8 +519,12 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
   );
 }
 
+const BUTTON_CLASS =
+  'shrink-0 whitespace-nowrap rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50';
 const SELECT_CLASS =
-  'rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50';
+  'shrink-0 rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50';
+const FORMAT_TITLE = 'Reformat the query without running or saving it';
+const HISTORY_TITLE = 'Queries you ran with this connection profile';
 
 /** The levels a statement ran at, as the server reports them. */
 function levelsOf(res: QueryResponse): Pick<StatementRun, 'consistency' | 'serialConsistency'> {
@@ -490,4 +532,40 @@ function levelsOf(res: QueryResponse): Pick<StatementRun, 'consistency' | 'seria
     ...(res.consistency ? { consistency: res.consistency } : {}),
     ...(res.serialConsistency ? { serialConsistency: res.serialConsistency } : {}),
   };
+}
+
+/**
+ * How far the toolbar `ref` has to collapse to fit its width: 0 everything
+ * inline, 1 the buttons in the ⋯ menu, 2 the selectors too. Measured, not
+ * guessed from breakpoints: each time the width or `content` (what changes
+ * the toolbar's width: Next page, Running…, the profile's level) changes, it
+ * starts inline and collapses one step at a time while the row overflows.
+ * Layout effects run before paint, so the intermediate steps never show.
+ */
+function useToolbarFit(ref: React.RefObject<HTMLElement | null>, content: unknown[]): number {
+  const [width, setWidth] = useState(0);
+  const key = JSON.stringify([width, ...content]);
+  const [fit, setFit] = useState({ key, level: 0 });
+  const level = fit.key === key ? fit.level : 0;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = Math.round(entry?.contentRect.width ?? 0);
+      setWidth((w) => (w === next ? w : next));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const overflows = el.scrollWidth > el.clientWidth + 1;
+    if (overflows && level < 2) setFit({ key, level: level + 1 });
+    else if (fit.key !== key) setFit({ key, level });
+  }, [ref, key, level, fit.key]);
+
+  return level;
 }
