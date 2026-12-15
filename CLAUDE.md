@@ -68,6 +68,10 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `cassandra/consistency.ts`; consistency level names to driver constants (`driverConsistency`), used for the
   profile's default and for `POST /api/cql`'s optional `consistency` / `serialConsistency` (the latter only for
   conditional statements, `isConditionalStatement` in shared); the response reports the levels used.
+- `cassandra/trace.ts`; query traces. `trace: true` on `POST /api/cql` sets the driver's `traceQuery` and the response
+  carries `traceId`; `GET /api/cql/traces/:id` reads it with `metadata.getTrace()` (`ApiOk<TraceLookup>`). Traces are
+  written asynchronously, so `readTrace()` checks the `system_traces.sessions` row when the driver gives up: none is a
+  404 (unknown or expired ID), one without a `duration` gets one more try and then `{ ready: false }`.
 - `cassandra/schema.ts`; `system_schema` introspection (keyspaces, tables, columns).
 - `cassandra/describe.ts`; `CREATE KEYSPACE` / `CREATE TABLE` (plus `CREATE INDEX`) rebuilt from `system_schema`, laid
   out like `cqlsh DESCRIBE` (identifiers quoted only when needed, every `system_schema.tables` column but `id`/`flags`
