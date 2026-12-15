@@ -58,6 +58,22 @@ Explore keyspaces and tables, inspect and modify data, run CQL, and manage Cassa
 
 <img src="docs/images/saved-query.gif" alt="Saving and reopening a query" width="640" />
 
+### Get back to earlier queries
+
+<img src="docs/images/query-history.png" alt="The History list of the CQL editor" width="640" />
+
+### See a table's CQL
+
+<img src="docs/images/show-table-def2.png" alt="The CREATE TABLE statement of a table" width="640" />
+
+### See when cells were written and when they expire
+
+<img src="docs/images/show-ttl1.png" alt="TTL and write time under each cell of the data grid" width="640" />
+
+### Export tables and query results
+
+<img src="docs/images/export2.png" alt="The Export menu above the data grid" width="640" />
+
 ### Work with map columns
 
 <img src="docs/images/map-schema.gif" alt="Picking a map key from the defined keys" width="640" />

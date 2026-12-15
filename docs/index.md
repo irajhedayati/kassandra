@@ -320,6 +320,12 @@ Click the **</>** button beside the keyspace selector to see the keyspace's `CRE
 - **Selection**: Click a row to open its details' dialog. Primary and clustering key columns are marked `(pk)` and `(ck)`
   in the grid.
 
+![TTL / write time checked: the write time and TTL under each cell](images/show-ttl1.png)
+
+![TTL and write time of every column in the row details](images/show-ttl2.png)
+
+![The Export menu above the data grid: format and row limit](images/export2.png)
+
 #### Creating keyspaces and tables
 
 Use the **+** buttons in the sidebar's **Schema** section. Each dialog has a **?** button with an inline guide to the
@@ -490,6 +496,10 @@ A line of the execution report shows the level (`ONE`, `serial LOCAL_SERIAL`) wh
 the profile's. The choice is kept for the browser tab, also across reloads, and reset when the tab connects to another
 profile. Changing it doesn't edit the profile.
 
+![Choosing the consistency level of a run](images/consistency-per-query1.png)
+
+![Choosing the serial consistency of a run](images/consistency-per-query2.png)
+
 #### Parameters
 
 Write named placeholders as `:name` instead of pasting values into the query:
@@ -549,6 +559,8 @@ Running the same text with the same parameters again moves its entry to the top 
 page** is not a new run. See [Storage backends](#storage-backends) for how many entries are kept and how to leave
 parameter values out.
 
+![The History list of the CQL editor](images/query-history.png)
+
 #### Copying results
 
 The **Copy** buttons above the results table (**MD**, **CSV**, **TSV**, **JSON**) copy the displayed rows to the
@@ -557,6 +569,8 @@ clipboard.
 **Export**, next to them, runs the `SELECT` again, with the same parameters and consistency level, and downloads every
 page of its result as **CSV**, **TSV**, **JSON** or **NDJSON**, with an optional **Row limit** and **Cancel**, as in
 the data browser. The file is named after the table the `SELECT` reads (`<keyspace>.<table>-<yyyy-mm-dd>.<ext>`).
+
+![The Export menu above the CQL results](images/export1.png)
 
 ### 5. Keyboard Shortcuts
 
@@ -609,9 +623,13 @@ Click **Show CQL** to see the `CREATE TABLE` statement of the table, with its cl
 secondary indexes. It is rebuilt from `system_schema` and laid out like `cqlsh DESCRIBE`, so it runs unchanged in `cqlsh`
 to recreate the table, for example on another cluster. Types the table uses (`CREATE TYPE`) are not included.
 
+![Show CQL in the Table Info tab](images/show-table-def1.png)
+
 - **Copy** copies the statements to the clipboard.
 - **Open in CQL editor** puts them in the CQL editor below, where you can change and run them.
 - **Close** or **Esc** closes the window.
+
+![The CREATE TABLE statement of a table](images/show-table-def2.png)
 
 The **</>** button beside the keyspace selector does the same for the keyspace's `CREATE KEYSPACE` statement.
 
