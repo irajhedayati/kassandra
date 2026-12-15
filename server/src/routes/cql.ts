@@ -5,6 +5,7 @@
  *
  *   POST /       → body: CqlExecRequest   → QueryResponse
  *   POST /export → body: CqlExportRequest → file (streamed)
+ *   GET /traces/:id → ApiOk<TraceLookup>; 404 for an unknown trace ID
  *
  * Mirrors `legacy/src/database/connection.py:execute_cql`. Empty query
  * yields a success envelope with rows=[] and message='Empty query'.
@@ -17,6 +18,12 @@
  * profile's applies, as set on the connection); `serialConsistency` (SERIAL or
  * LOCAL_SERIAL) is passed only for conditional statements (`... IF ...`). The
  * response reports the levels used. An invalid body is a 400 (`success: false`).
+ *
+ * `trace: true` runs the statement with tracing on (the driver's `traceQuery`)
+ * and the response carries the trace ID; `GET /traces/:id` then reads the trace
+ * from `system_traces`, waiting a few seconds for Cassandra to finish writing
+ * it and answering `{ ready: false }` if it still hasn't (see
+ * `cassandra/trace.ts`). Without `trace`, nothing is traced.
  *
  * Export runs exactly one SELECT (anything else is a 400, so it is allowed on
  * read-only profiles) and follows its paging to the end or `maxRows`, writing
@@ -33,14 +40,17 @@ import {
   isConditionalStatement,
   splitCqlStatements,
   toPositional,
+  type ApiOk,
   type ConsistencyLevel,
   type QueryResponse,
   type Row,
   type SerialConsistencyLevel,
+  type TraceLookup,
 } from '@kassandra/shared';
 import { requireSession } from '../cassandra/state.js';
 import { coerceByType } from '../cassandra/repository.js';
 import { driverConsistency, profileConsistency } from '../cassandra/consistency.js';
+import { isTraceId, readTrace } from '../cassandra/trace.js';
 import { selectBaseName, sendExportError, streamExport } from '../export/stream.js';
 
 export const cqlRouter = Router();
@@ -67,6 +77,7 @@ const ExecSchema = z.object({
         `Unknown serial consistency level ${JSON.stringify(issue.input)}; use ${SERIAL_CONSISTENCY_LEVELS.join(' or ')}`,
     })
     .optional(),
+  trace: z.boolean().optional(),
 });
 
 const ExportSchema = z.object({
@@ -132,6 +143,7 @@ cqlRouter.post('/', async (req, res, next) => {
       pageState?: Buffer;
       consistency?: number;
       serialConsistency?: number;
+      traceQuery?: boolean;
     };
     const options: ExecOptions = { prepare: order.length > 0 };
     // Without an override the connection's default execution profile (the
@@ -152,6 +164,8 @@ cqlRouter.post('/', async (req, res, next) => {
     if (body.pagingState) {
       options.pageState = Buffer.from(body.pagingState, 'base64');
     }
+    // Only the statement itself; the DELETE row count below isn't traced.
+    if (body.trace) options.traceQuery = true;
 
     const command = splitCqlStatements(cql)[0]?.command;
     // Cassandra doesn't report how many rows a DELETE removed, so count what
@@ -169,6 +183,7 @@ cqlRouter.post('/', async (req, res, next) => {
         rows?: unknown[];
         pageState?: string | Buffer | null;
         rawPageState?: Buffer | null;
+        info?: { traceId?: { toString(): string } | null };
       };
 
       const rows: Row[] = Array.isArray(result.rows)
@@ -184,6 +199,8 @@ cqlRouter.post('/', async (req, res, next) => {
         hasMorePages: pagingStateB64 !== null,
         ...levels,
       };
+      const traceId = body.trace ? result.info?.traceId : undefined;
+      if (traceId) payload.traceId = traceId.toString();
       // Lightweight transactions (IF ...) answer with a single [applied] row.
       const applied = rows.length === 1 ? rows[0]?.['[applied]'] : undefined;
       if (typeof applied === 'boolean') payload.applied = applied;
@@ -238,6 +255,24 @@ function pagingStateOf(result: { pageState?: string | Buffer | null; rawPageStat
 }
 
 const badRequest = (message: string) => Object.assign(new Error(message), { status: 400 });
+
+cqlRouter.get('/traces/:id', async (req, res, next) => {
+  try {
+    const ctx = requireSession();
+    const id = req.params.id;
+    if (!isTraceId(id)) throw badRequest(`Invalid trace ID ${JSON.stringify(id)}; expected a UUID`);
+    const lookup = await readTrace(ctx.client, id);
+    if (!lookup) {
+      throw Object.assign(new Error(`No trace ${id}: unknown ID, or older than Cassandra keeps traces (24 hours)`), {
+        status: 404,
+      });
+    }
+    const ok: ApiOk<TraceLookup> = { ok: true, data: lookup };
+    res.json(ok);
+  } catch (err) {
+    next(err);
+  }
+});
 
 cqlRouter.post('/export', async (req, res) => {
   try {

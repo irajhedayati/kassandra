@@ -59,6 +59,11 @@ export interface QueryResult {
    * the serial consistency of their Paxos phase (the request's, else Cassandra's default SERIAL).
    */
   serialConsistency?: SerialConsistencyLevel;
+  /**
+   * Raw CQL only, when the request set `trace`: the session ID Cassandra recorded the
+   * statement's trace under, for `GET /api/cql/traces/:id`.
+   */
+  traceId?: string;
 }
 
 export interface QueryError {
@@ -107,6 +112,8 @@ export interface CqlExecRequest {
   consistency?: ConsistencyLevel;
   /** Serial consistency for a conditional statement (`... IF ...`); ignored for others. */
   serialConsistency?: SerialConsistencyLevel;
+  /** Run with tracing on; the result then carries `traceId`. */
+  trace?: boolean;
 }
 
 /**
@@ -132,3 +139,43 @@ export interface CqlExportRequest {
   format: RowFormat;
   maxRows?: number;
 }
+
+/** One step of a trace (a row of `system_traces.events`), in the order Cassandra recorded them. */
+export interface TraceEvent {
+  /** The event's timeuuid. */
+  id: string;
+  /** Address of the node that ran the step. */
+  source: string;
+  /** Thread that ran it, e.g. `Native-Transport-Requests-1` or `ReadStage-2`. */
+  thread: string;
+  /** Microseconds since the request reached `source`; null when Cassandra didn't record it. */
+  elapsedMicros: number | null;
+  /** What happened, e.g. `Read 1 live rows and 0 tombstone cells`. */
+  activity: string;
+}
+
+/** A finished trace (a row of `system_traces.sessions` plus its events). */
+export interface QueryTrace {
+  /** The trace (session) ID, as returned in `QueryResult.traceId`. */
+  id: string;
+  /** Node that coordinated the request. */
+  coordinator: string;
+  /** E.g. `Execute CQL3 query` or `Execute CQL3 prepared query`. */
+  requestType: string;
+  /** What the coordinator recorded about the request (`query`, `consistency_level`, `page_size`, ...). */
+  parameters: Record<string, string>;
+  /** When the coordinator started the request (ISO 8601), if recorded. */
+  startedAt: string | null;
+  /** Total time the coordinator spent on the request, in microseconds. */
+  durationMicros: number;
+  /** Address of the client that sent the request, if recorded. */
+  clientAddress: string | null;
+  events: TraceEvent[];
+}
+
+/**
+ * Payload of `GET /api/cql/traces/:id` (inside `ApiOk`). Cassandra writes traces
+ * asynchronously, so a trace asked for right after its statement may not be
+ * complete yet: then `ready` is false and the client can ask again later.
+ */
+export type TraceLookup = { ready: true; trace: QueryTrace } | { ready: false; message: string };
