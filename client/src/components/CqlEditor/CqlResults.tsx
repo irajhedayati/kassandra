@@ -3,18 +3,23 @@
  *
  *  - Error envelope → red message box.
  *  - Success with rows → table; columns are taken from `Object.keys(rows[0])`.
+ *    Copy covers the rows shown; Export (with `exportTarget`, the SELECT that
+ *    ran) re-runs it on the server and downloads every page.
  *  - Success with no rows → green chip ("Statement executed.").
  *
  * Owned by the cql lane.
  */
 import type { QueryResponse, Row } from '@kassandra/shared';
 import { CopyBar } from '../CopyBar.js';
+import { ExportMenu } from '../ExportMenu.js';
+import type { ExportTarget } from '../../api/export.js';
 
 interface Props {
   result: QueryResponse | null;
+  exportTarget?: ExportTarget | null;
 }
 
-export function CqlResults({ result }: Props) {
+export function CqlResults({ result, exportTarget = null }: Props) {
   if (!result) return null;
 
   if (!result.success) {
@@ -39,7 +44,12 @@ export function CqlResults({ result }: Props) {
 
   return (
     <div className="space-y-2">
-      <CopyBar columns={columns} rows={result.rows} />
+      <div className="flex flex-wrap items-center gap-3">
+        <CopyBar columns={columns} rows={result.rows} />
+        {exportTarget && (
+          <ExportMenu target={exportTarget} note="Runs the SELECT again and writes every page, not only the rows shown." />
+        )}
+      </div>
       <div className="overflow-auto rounded border border-slate-200 bg-white">
         <table className="min-w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-600">

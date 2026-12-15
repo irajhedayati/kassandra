@@ -3,6 +3,7 @@ import type { Row, RowMeta } from './types/query.js';
 import {
   ROW_FORMATS,
   cellText,
+  createRowCounter,
   createRowEncoder,
   encodeRows,
   metaColumnNames,
@@ -186,5 +187,42 @@ describe('withMetaColumns', () => {
 
   it('only adds them for the listed columns that have metadata', () => {
     expect(metaColumnNames(['k', 'v'], new Set(['v', 'hidden']))).toEqual(['k', 'v', 'v.ttl', 'v.writetime']);
+  });
+});
+
+describe('createRowCounter', () => {
+  // Rows whose text holds what the counter looks for: line breaks, quotes, braces, indentation.
+  const tricky: Row[] = [
+    ...rows,
+    { k: 5, name: '{"a":\n  {', tags: [{ nested: ['  {'] }], addr: { x: { y: {} } }, note: '"' },
+    { k: 6, name: '\n\n', tags: ['"\n"'], addr: null, data: '  {', ts: ',', note: '|' },
+  ];
+
+  it.each(ROW_FORMATS)('%s: counts every row after each batch the encoder writes', (format) => {
+    for (const cols of [columns, ['name'], ['addr', 'tags']]) {
+      const encoder = createRowEncoder(format, cols);
+      const count = createRowCounter(format);
+      expect(count(encoder.header())).toBe(0);
+      let seen = 0;
+      for (const batch of [tricky.slice(0, 1), [], tricky.slice(1, 4), tricky.slice(4)]) {
+        seen += batch.length;
+        expect(count(encoder.rows(batch)), `${cols.join(',')} after ${seen} rows`).toBe(seen);
+      }
+      expect(count(encoder.footer())).toBe(tricky.length);
+    }
+  });
+
+  it.each(ROW_FORMATS)('%s: gives the same count whatever the chunks', (format) => {
+    const text = encodeRows(format, columns, tricky);
+    for (const size of [1, 2, 3, 7, 64]) {
+      const count = createRowCounter(format);
+      let total = 0;
+      for (let i = 0; i < text.length; i += size) total = count(text.slice(i, i + size));
+      expect(total, `chunks of ${size}`).toBe(tricky.length);
+    }
+  });
+
+  it.each(ROW_FORMATS)('%s: counts no rows in an empty result', (format) => {
+    expect(createRowCounter(format)(encodeRows(format, columns, []))).toBe(0);
   });
 });

@@ -129,6 +129,10 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `components/Configuration/`; Configuration page (config location); shown instead of the app on the first run, and from
   the gear in the sidebar footer.
 - `components/CqlEditor/`; Monaco-based raw CQL editor.
+- `components/ExportMenu.tsx`; the **Export** menu beside `CopyBar` in the data grid and the CQL results (format, row
+  limit, rows received so far, **Cancel**). `api/export.ts#fetchExport()` streams the file from the export routes,
+  counting rows with `createRowCounter()` (shared) and aborting on cancel, and `saveFile()` downloads it under the
+  server's name. Tests stream files with `streamedFile()` and capture downloads with `captureDownloads()` (`client/src/test/`).
 
 ### Important Patterns
 

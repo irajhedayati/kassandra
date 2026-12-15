@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PaginatedReadRequest, QueryResult, TableSchema } from '@kassandra/shared';
 import {
+  captureDownloads,
   connectionStatus,
   mockApi,
   ok,
@@ -10,6 +11,7 @@ import {
   screen,
   waitFor,
   within,
+  streamedFile,
   type ApiRequest,
 } from '../../test/index.js';
 import { ttlWritetimeStorageKey } from '../../state/ttlWritetime.js';
@@ -188,5 +190,44 @@ describe('DataGrid TTL / write time', () => {
     expect(toggle()).toBeDisabled();
     expect(toggle()).not.toBeChecked();
     expect(lastRead(api)).not.toHaveProperty('withTtlWritetime');
+  });
+});
+
+describe('DataGrid Export', () => {
+  it('exports every page with the applied filters, the shown columns and TTL / write time', async () => {
+    localStorage.setItem(ttlWritetimeStorageKey('ks', 't'), 'on');
+    const downloads = captureDownloads();
+    const api = mockApi({
+      'GET /api/profiles/status': ok(connectionStatus()),
+      'GET /api/schema/keyspaces/ks/tables/t': ok(schema),
+      'GET /api/metadata/ks/t': ok({ tags: { hide: true } }),
+      [ROWS]: rowsHandler,
+      'POST /api/data/ks/t/export': (req) => {
+        const file = streamedFile(
+          { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename=ks.t-2026-12-14.csv' },
+          req.signal,
+        );
+        file.send('k,c,v,v.ttl,v.writetime\n1,1,a,8049,1');
+        file.end();
+        return file.response;
+      },
+    });
+    const { user } = renderWithProviders(<DataGrid keyspace="ks" table="t" />);
+    await screen.findByText('a');
+    await user.type(screen.getByPlaceholderText('Filter by k…'), '1');
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(lastRead(api).filters).toHaveLength(1));
+
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Download' }));
+
+    expect(await screen.findByText('Exported 1 row to ks.t-2026-12-14.csv')).toBeInTheDocument();
+    expect(api.calls('POST /api/data/ks/t/export')[0]!.body).toEqual({
+      columns: ['k', 'c', 'v'],
+      filters: [{ column: 'k', operator: 'eq', value: '1' }],
+      withTtlWritetime: true,
+      format: 'CSV',
+    });
+    expect(downloads.map((d) => d.fileName)).toEqual(['ks.t-2026-12-14.csv']);
   });
 });

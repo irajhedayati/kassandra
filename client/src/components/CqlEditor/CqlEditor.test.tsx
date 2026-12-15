@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CqlExecRequest, QueryResult } from '@kassandra/shared';
 import {
   apiError,
+  captureDownloads,
   mockApi,
   ok,
   queryResult,
@@ -10,6 +11,7 @@ import {
   screen,
   waitFor,
   within,
+  streamedFile,
   type ApiRequest,
 } from '../../test/index.js';
 import { CqlEditor } from './CqlEditor.js';
@@ -255,5 +257,54 @@ describe('CqlEditor consistency', () => {
     // Back on the first profile, the choice made for it is gone too.
     again.rerender(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
     expect(consistencySelect()).toHaveValue('');
+  });
+});
+
+describe('CqlEditor Export', () => {
+  it('exports the SELECT that ran, with its parameters and consistency', async () => {
+    const downloads = captureDownloads();
+    const api = mockApi({
+      'POST /api/cql': rows(),
+      'POST /api/history': ok(entry),
+      'POST /api/cql/export': (req) => {
+        const file = streamedFile(
+          { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="ks.t-2026-12-14.json"' },
+          req.signal,
+        );
+        file.send('[\n  {\n    "k": 1\n  }\n]');
+        file.end();
+        return file.response;
+      },
+    });
+    const { user } = renderWithProviders(<CqlEditor profileName="prod" profileConsistency="LOCAL_QUORUM" />);
+    await user.selectOptions(screen.getByLabelText('Consistency level'), 'ONE');
+    await typeQuery(user, 'USE ks; SELECT * FROM ks.t WHERE k = :k;');
+    await user.selectOptions(screen.getByLabelText('Type of :k'), 'int');
+    await user.type(screen.getByLabelText('Value of :k'), '7');
+    await user.click(screen.getByRole('button', { name: 'Execute Query' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('radio', { name: 'JSON' }));
+    await user.type(screen.getByRole('spinbutton', { name: 'Row limit' }), '10');
+    await user.click(screen.getByRole('button', { name: 'Download' }));
+
+    expect(await screen.findByText('Exported 1 row to ks.t-2026-12-14.json')).toBeInTheDocument();
+    expect(api.calls('POST /api/cql/export')[0]!.body).toEqual({
+      query: 'SELECT * FROM ks.t WHERE k = :k',
+      params: { k: { type: 'int', value: '7' } },
+      consistency: 'ONE',
+      format: 'JSON',
+      maxRows: 10,
+    });
+    expect(downloads.map((d) => d.fileName)).toEqual(['ks.t-2026-12-14.json']);
+  });
+
+  it('has no Export before a SELECT returned rows', async () => {
+    mockApi({ 'POST /api/cql': rows({ rows: [] }), 'POST /api/history': ok(entry) });
+    const { user } = renderWithProviders(<CqlEditor />);
+    await typeQuery(user, 'SELECT * FROM ks.t');
+    await user.click(screen.getByRole('button', { name: 'Execute Query' }));
+    await screen.findByText('Statement executed.');
+    expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
   });
 });

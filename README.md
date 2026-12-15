@@ -80,6 +80,7 @@ Explore keyspaces and tables, inspect and modify data, run CQL, and manage Cassa
 | **Create Keyspaces & Tables**    | Guided dialogs with validation, a live CQL preview, and built-in help.                 |
 | **Data Browser**                 | Page through rows, filter by column (including map keys and values), and sort.         |
 | **Copy Results**                 | Copy rows from the grid or the CQL results as MD, CSV, TSV, or JSON.                   |
+| **Export to a File**             | Download a whole table, a filtered view or a query's result as CSV, TSV, JSON, NDJSON. |
 | **Schema-aware CRUD**            | Insert, update, and delete rows through forms built from the table schema.             |
 | **Collection Editors**           | Edit map, list, and set columns entry by entry, with type-aware inputs.                |
 | **Prepared Statements**          | Values are always bound as parameters, never pasted into the CQL text.                 |
