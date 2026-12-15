@@ -7,6 +7,9 @@
  *  - Mounted at the bottom of the main pane (see App.tsx).
  *  - Independent of keyspace/table selection; fires raw CQL against the
  *    active session.
+ *  - The toolbar stays pinned to the top while the pane (which App.tsx caps
+ *    in height) scrolls through long results or a trace, with a border once
+ *    something has scrolled under it.
  *
  * Shortcuts:
  *  - Cmd/Ctrl + Enter executes the current query (mirrors legacy
@@ -22,6 +25,13 @@
  * of a run and its Next page; the choice is kept per tab and reset when the tab
  * connects to another profile (state/cqlConsistency.ts). The report shows the
  * level of each statement that ran at one other than the profile's.
+ *
+ * Trace: with Enable Tracing on (a switch, or a checked item in the ⋯ menu
+ * when the toolbar is narrow), every statement of the run (and its Next
+ * page) runs with tracing on; each one that ran gets a Trace link in the
+ * report, and the trace view (CqlTrace) opens under the results on the last
+ * one. The toggle is not remembered: tracing writes to system_traces on the
+ * cluster, so it starts off.
  *
  * Owned by the cql lane.
  */
@@ -47,6 +57,7 @@ import { CqlResults } from './CqlResults.js';
 import type { ExportTarget } from '../../api/export.js';
 import { CqlParams } from './CqlParams.js';
 import { CqlExecutionReport, type StatementRun } from './CqlExecutionReport.js';
+import { CqlTrace } from './CqlTrace.js';
 import { SaveQueryDialog } from '../Dialogs/SaveQueryDialog.js';
 import { SavedQueriesDialog } from '../Dialogs/SavedQueriesDialog.js';
 import { HistoryDialog } from '../Dialogs/HistoryDialog.js';
@@ -67,6 +78,7 @@ interface ExecInfo {
 interface RunLevels {
   consistency: ConsistencyLevel | null;
   serialConsistency: SerialConsistencyLevel | null;
+  trace: boolean;
 }
 
 interface Props {
@@ -78,9 +90,12 @@ interface Props {
 export function CqlEditor({ profileName = null, profileConsistency }: Props = {}) {
   const monacoTheme = useMonacoTheme();
   const levels = useCqlConsistency(profileName);
-  const levelsRef = useRef<RunLevels>(levels);
-  levelsRef.current = levels;
-  const runLevelsRef = useRef<RunLevels>({ consistency: null, serialConsistency: null });
+  const [trace, setTrace] = useState(false);
+  const levelsRef = useRef<RunLevels>({ consistency: null, serialConsistency: null, trace: false });
+  levelsRef.current = { consistency: levels.consistency, serialConsistency: levels.serialConsistency, trace };
+  const runLevelsRef = useRef<RunLevels>({ consistency: null, serialConsistency: null, trace: false });
+  // Position in `runs` of the statement whose trace is shown under the results.
+  const [tracePos, setTracePos] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [query, setQuery] = useState<string>('');
   // Rows of the SELECT statement, if any, and where it sits in `runs` (for paging).
@@ -108,10 +123,21 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
   const completionDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  // Out of view once the pane has scrolled, i.e. while the toolbar is pinned.
+  const pinSentinelRef = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(false);
   const pending = useCqlDraft((s) => s.pending);
   const clearPending = useCqlDraft((s) => s.clearPending);
 
   useEffect(() => () => completionDisposableRef.current?.dispose(), []);
+
+  useEffect(() => {
+    const sentinel = pinSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(([entry]) => setPinned(entry ? !entry.isIntersecting : false));
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, []);
 
   // Consume a query pushed from Insert/Update forms, saved queries or the
   // history: load it into the editor, expand it if collapsed, and scroll it into view.
@@ -147,7 +173,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
 
   const execStatement = async (text: string, ps: string | null): Promise<QueryResponse> => {
     const params = paramsFor(text);
-    const { consistency, serialConsistency } = runLevelsRef.current;
+    const { consistency, serialConsistency, trace: traced } = runLevelsRef.current;
     try {
       return await execCql({
         query: text,
@@ -156,6 +182,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
         params,
         ...(consistency ? { consistency } : {}),
         ...(serialConsistency ? { serialConsistency } : {}),
+        ...(traced ? { trace: true } : {}),
       });
     } catch (err) {
       return { success: false, message: err instanceof Error ? err.message : String(err) };
@@ -171,6 +198,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
     setSelectPos(null);
     setExecInfo(null);
     setNotice(null);
+    setTracePos(null);
 
     const text = queryRef.current;
     const params = currentParams(text);
@@ -200,6 +228,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
     setRuns(statements.map((statement) => ({ statement, status: 'queued' })));
     let executed = 0;
     let error: string | null = null;
+    let lastTraced: number | null = null;
     try {
       for (let pos = 0; pos < statements.length; pos++) {
         const statement = statements[pos]!;
@@ -219,7 +248,13 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
           );
           break;
         }
-        updateRun(pos, { status: 'success', detail: describeSuccess(statement.command, res), ...levelsOf(res) });
+        updateRun(pos, {
+          status: 'success',
+          detail: describeSuccess(statement.command, res),
+          ...levelsOf(res),
+          ...traceOf(res),
+        });
+        if (res.traceId) lastTraced = pos;
         if (statement.command === 'SELECT') {
           const { consistency } = runLevelsRef.current;
           setResult(res);
@@ -238,6 +273,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
     } finally {
       const durationMs = performance.now() - t0;
       setExecInfo({ startedAt, durationMs });
+      setTracePos(lastTraced);
       runningRef.current = false;
       setRunning(false);
       // One history entry per run; failing to record it must not disturb the editor.
@@ -268,11 +304,18 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
     try {
       const res = await execStatement(run.statement.text, pagingState);
       if (res.success) {
-        updateRun(selectPos!, { status: 'success', detail: describeSuccess('SELECT', res), ...levelsOf(res) });
+        updateRun(selectPos!, {
+          status: 'success',
+          detail: describeSuccess('SELECT', res),
+          ...levelsOf(res),
+          ...traceOf(res),
+        });
         setResult(res);
         setPagingState(res.pagingState);
       } else {
-        updateRun(selectPos!, { status: 'failed', detail: res.message, ...levelsOf(res) });
+        // The trace of the previous page doesn't describe this one.
+        updateRun(selectPos!, { status: 'failed', detail: res.message, ...levelsOf(res), traceId: undefined });
+        if (tracePos === selectPos) setTracePos(null);
         setPagingState(null);
       }
     } finally {
@@ -326,6 +369,8 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
   };
 
   const paramNames = extractParamNames(query);
+  const traced = tracePos === null ? undefined : runs[tracePos];
+  const shownTrace = traced?.traceId ? { traceId: traced.traceId, statement: traced.statement } : null;
   const hasMore = result?.success === true && result.hasMorePages && pagingState !== null;
 
   const consistencyOptions = [
@@ -351,6 +396,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
     { kind: 'action', label: 'Save query', onSelect: () => setSaveOpen(true), disabled: !query.trim() },
     { kind: 'action', label: 'Saved queries', onSelect: () => setManageOpen(true) },
     { kind: 'action', label: 'History', onSelect: () => setHistoryOpen(true), title: HISTORY_TITLE },
+    { kind: 'toggle', label: 'Enable Tracing', checked: trace, onChange: setTrace, title: TRACE_TITLE },
     {
       kind: 'choice',
       label: 'Consistency level',
@@ -366,11 +412,20 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
       onChange: setSerialConsistency,
     },
   ];
-  const menuShown = menuItems.filter((item) => item.kind === 'action' || !selectsInline);
+  const menuShown = menuItems.filter((item) => item.kind !== 'choice' || !selectsInline);
 
   return (
-    <div ref={containerRef} className="flex flex-col gap-3 px-6 py-3">
-      <div ref={toolbarRef} className="flex items-center justify-between gap-3">
+    <div ref={containerRef} className="relative flex flex-col gap-3 px-6 py-3">
+      <div ref={pinSentinelRef} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px" />
+      {/* Pinned over the pane's padding (negative margins keep the layout as it was), above
+          Monaco's layers and the results' popovers; the ⋯ menu is in a portal above it. */}
+      <div
+        ref={toolbarRef}
+        data-pinned={pinned || undefined}
+        className={`sticky top-0 z-40 -mx-6 -mt-3 -mb-2 flex items-center justify-between gap-3 border-b bg-white px-6 pt-3 pb-2 ${
+          pinned ? 'border-slate-200 shadow-sm' : 'border-transparent'
+        }`}
+      >
         <button
           type="button"
           onClick={() => setCollapsed((c) => !c)}
@@ -448,6 +503,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
               </select>
             </>
           )}
+          {buttonsInline && <TracingSwitch on={trace} onChange={setTrace} />}
           {!buttonsInline && <ToolbarMenu items={menuShown} />}
           <button
             type="button"
@@ -462,7 +518,7 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
 
       {!collapsed && (
         <>
-          <div className="rounded border border-slate-200">
+          <div className="isolate rounded border border-slate-200">
             <Editor
               height="240px"
               defaultLanguage="sql"
@@ -510,7 +566,12 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
             </div>
           )}
 
-          <CqlExecutionReport runs={runs} profileConsistency={profileConsistency} />
+          <CqlExecutionReport
+            runs={runs}
+            profileConsistency={profileConsistency}
+            shownTrace={tracePos}
+            onShowTrace={setTracePos}
+          />
 
           <CqlResults result={result} exportTarget={exportTarget} />
 
@@ -519,6 +580,15 @@ export function CqlEditor({ profileName = null, profileConsistency }: Props = {}
               Executed {execInfo.startedAt.toLocaleString()} · took{' '}
               {formatDuration(execInfo.durationMs)}
             </p>
+          )}
+
+          {shownTrace && (
+            <CqlTrace
+              key={shownTrace.traceId}
+              traceId={shownTrace.traceId}
+              label={`#${shownTrace.statement.index} ${shownTrace.statement.command}`}
+              onClose={() => setTracePos(null)}
+            />
           )}
         </>
       )}
@@ -543,6 +613,37 @@ const SELECT_CLASS =
   'shrink-0 rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-700 hover:bg-slate-50';
 const FORMAT_TITLE = 'Reformat the query without running or saving it';
 const HISTORY_TITLE = 'Queries you ran with this connection profile';
+const TRACE_TITLE =
+  'Run each statement with tracing on: Cassandra records its steps on every node it involves, shown under the results';
+
+/** The Enable Tracing switch of the toolbar (in the ⋯ menu it is a checkbox item instead). */
+function TracingSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      title={TRACE_TITLE}
+      className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded px-1.5 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+    >
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+          on ? 'bg-blue-600' : 'bg-slate-300'
+        }`}
+      >
+        {/* ink-50: white in both themes (white itself turns navy in the dark theme). */}
+        <span
+          className={`inline-block h-3 w-3 rounded-full bg-ink-50 shadow transition-transform ${
+            on ? 'translate-x-3.5' : 'translate-x-0.5'
+          }`}
+        />
+      </span>
+      Enable Tracing
+    </button>
+  );
+}
 
 /** The levels a statement ran at, as the server reports them. */
 function levelsOf(res: QueryResponse): Pick<StatementRun, 'consistency' | 'serialConsistency'> {
@@ -550,6 +651,11 @@ function levelsOf(res: QueryResponse): Pick<StatementRun, 'consistency' | 'seria
     ...(res.consistency ? { consistency: res.consistency } : {}),
     ...(res.serialConsistency ? { serialConsistency: res.serialConsistency } : {}),
   };
+}
+
+/** The trace ID of a statement that ran with tracing on. */
+function traceOf(res: QueryResponse): Pick<StatementRun, 'traceId'> {
+  return res.success && res.traceId ? { traceId: res.traceId } : {};
 }
 
 /**

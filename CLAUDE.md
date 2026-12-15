@@ -132,7 +132,10 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `components/TableInfo/`; column metadata panel.
 - `components/Configuration/`; Configuration page (config location); shown instead of the app on the first run, and from
   the gear in the sidebar footer.
-- `components/CqlEditor/`; Monaco-based raw CQL editor.
+- `components/CqlEditor/`; Monaco-based raw CQL editor. The **Enable Tracing** switch (a checkbox item in the ⋯ menu
+  when narrow; not remembered) traces every statement of a run and its Next page; the report links each trace and
+  `CqlTrace` shows one under the results (TanStack Query on `GET /api/cql/traces/:id`, Retry while "not ready yet").
+  `utils/trace.ts` groups the events by node, times the steps, marks slow ones and writes the "Copy as text" form.
 - `components/ExportMenu.tsx`; the **Export** menu beside `CopyBar` in the data grid and the CQL results (format, row
   limit, rows received so far, **Cancel**). `api/export.ts#fetchExport()` streams the file from the export routes,
   counting rows with `createRowCounter()` (shared) and aborting on cancel, and `saveFile()` downloads it under the

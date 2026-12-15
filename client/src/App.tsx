@@ -146,7 +146,9 @@ export function App() {
         </div>
 
         {connected && (
-          <div className="border-t border-slate-200 bg-white">
+          // At most 75% of the height, scrolling past that (results, trace), so it can't push itself and the
+          // page above out of reach.
+          <div className="max-h-[75%] shrink-0 overflow-y-auto border-t border-slate-200 bg-white">
             <CqlEditor profileName={status?.profileName} profileConsistency={status?.consistency} />
           </div>
         )}

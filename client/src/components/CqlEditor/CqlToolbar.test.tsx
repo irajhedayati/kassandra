@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CqlExecRequest } from '@kassandra/shared';
-import { mockApi, ok, queryResult, renderWithProviders, screen, waitFor, within } from '../../test/index.js';
+import { act, mockApi, ok, queryResult, renderWithProviders, screen, waitFor, within } from '../../test/index.js';
 import { CqlEditor } from './CqlEditor.js';
 
 vi.mock('@monaco-editor/react', () => import('../../test/monaco.js'));
@@ -51,6 +51,7 @@ describe('CqlEditor toolbar in a narrow editor', () => {
     expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument();
     expect(screen.getByLabelText('Consistency level')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Enable Tracing' })).toHaveAttribute('aria-checked', 'false');
   });
 
   it('moves the buttons into the ⋯ menu first, keeping the selectors and Execute Query', async () => {
@@ -69,6 +70,37 @@ describe('CqlEditor toolbar in a narrow editor', () => {
       'Saved queries',
       'History',
     ]);
+    expect(within(menu()).getByRole('menuitemcheckbox', { name: 'Enable Tracing' })).toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: 'Enable Tracing' })).not.toBeInTheDocument();
+  });
+
+  it('shows Enable Tracing as a menu item, checked when on, and runs traced', async () => {
+    narrowToolbar({ selectsToo: false });
+    const api = routes();
+    const { user } = render();
+    const item = () => within(menu()).getByRole('menuitemcheckbox', { name: 'Enable Tracing' });
+
+    await user.click(more());
+    expect(item()).toHaveAttribute('aria-checked', 'false');
+    expect(item()).toHaveTextContent(/^Enable Tracing$/);
+    await user.click(item());
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await user.click(more());
+    expect(item()).toHaveAttribute('aria-checked', 'true');
+    expect(item()).toHaveTextContent(/^✓Enable Tracing$/);
+    await user.keyboard('{Escape}');
+
+    await user.type(screen.getByLabelText('Code editor'), 'SELECT * FROM ks.t');
+    await user.click(screen.getByRole('button', { name: 'Execute Query' }));
+    await waitFor(() => expect(api.calls('POST /api/cql')).toHaveLength(1));
+    expect(api.calls('POST /api/cql')[0]!.body).toMatchObject({ trace: true });
+
+    // Turned off again from the menu.
+    await user.click(more());
+    await user.click(item());
+    await user.click(more());
+    expect(item()).toHaveAttribute('aria-checked', 'false');
   });
 
   it('moves the selectors in too, as submenus, when that is not enough', async () => {
@@ -144,6 +176,8 @@ describe('CqlEditor toolbar in a narrow editor', () => {
     expect(within(menu()).getByRole('menuitem', { name: 'Saved queries' })).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(within(menu()).getByRole('menuitem', { name: 'History' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(within(menu()).getByRole('menuitemcheckbox', { name: 'Enable Tracing' })).toHaveFocus();
     await user.keyboard('{ArrowDown}{ArrowRight}');
     const submenu = screen.getByRole('menu', { name: 'Consistency level' });
     expect(within(submenu).getByRole('menuitemradio', { name: 'Profile default (LOCAL_QUORUM)' })).toHaveFocus();
@@ -210,6 +244,31 @@ describe('CqlEditor toolbar in a narrow editor', () => {
       // Right of the item would end at 532px; it is pulled back to 400 - 180 - 8.
       expect(await openSerial(user)).toHaveStyle({ left: '212px' });
     });
+  });
+
+  it('is pinned, with a border, once the pane scrolls under it', async () => {
+    let report: ((entries: { isIntersecting: boolean }[]) => void) | null = null;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: typeof report) {
+          report = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    routes();
+    render();
+    const toolbar = screen.getByRole('button', { name: 'Execute Query' }).closest('.sticky')!;
+    expect(toolbar).not.toHaveAttribute('data-pinned');
+
+    act(() => report!([{ isIntersecting: false }]));
+    expect(toolbar).toHaveAttribute('data-pinned', 'true');
+    expect(toolbar).toHaveClass('border-slate-200');
+
+    act(() => report!([{ isIntersecting: true }]));
+    expect(toolbar).not.toHaveAttribute('data-pinned');
   });
 
   it('closes when clicking outside', async () => {

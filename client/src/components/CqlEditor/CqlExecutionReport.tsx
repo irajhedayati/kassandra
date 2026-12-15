@@ -3,7 +3,8 @@
  * statement, colored by state (green done, red failed, blue running, grey
  * queued). Statements after a failure are not run and show as skipped.
  * A statement that ran at a level other than the profile's (or at a serial
- * consistency other than the default SERIAL) shows it.
+ * consistency other than the default SERIAL) shows it. A traced statement
+ * has a Trace link that shows its trace under the results.
  */
 import type { ConsistencyLevel, CqlStatement, SerialConsistencyLevel } from '@kassandra/shared';
 
@@ -17,6 +18,8 @@ export interface StatementRun {
   /** The levels it ran at, as the server reported them. */
   consistency?: ConsistencyLevel;
   serialConsistency?: SerialConsistencyLevel;
+  /** Set when it ran with tracing on: the ID of its trace. */
+  traceId?: string;
 }
 
 const STYLES: Record<StatementStatus, string> = {
@@ -45,15 +48,20 @@ function Spinner() {
 export function CqlExecutionReport({
   runs,
   profileConsistency,
+  shownTrace = null,
+  onShowTrace,
 }: {
   runs: StatementRun[];
   /** The profile's level; statements that ran at another show theirs. */
   profileConsistency?: ConsistencyLevel;
+  /** Position in `runs` of the statement whose trace is shown, if any. */
+  shownTrace?: number | null;
+  onShowTrace?: (pos: number) => void;
 }) {
   if (runs.length === 0) return null;
   return (
     <ul className="space-y-1" data-testid="cql-report">
-      {runs.map(({ statement, status, detail, consistency, serialConsistency }) => (
+      {runs.map(({ statement, status, detail, consistency, serialConsistency, traceId }, pos) => (
         <li
           key={statement.index}
           data-status={status}
@@ -77,6 +85,20 @@ export function CqlExecutionReport({
           )}
           {serialConsistency && serialConsistency !== 'SERIAL' && (
             <LevelBadge text={`serial ${serialConsistency}`} title={`Serial consistency ${serialConsistency}`} />
+          )}
+          {traceId && onShowTrace && (
+            <button
+              type="button"
+              onClick={() => onShowTrace(pos)}
+              aria-pressed={shownTrace === pos}
+              aria-label={`Trace of #${statement.index} ${statement.command}`}
+              title={`Show the trace of #${statement.index} under the results`}
+              className={`shrink-0 rounded px-1.5 text-xs leading-5 underline-offset-2 hover:underline ${
+                shownTrace === pos ? 'bg-current/10 font-semibold' : ''
+              }`}
+            >
+              Trace
+            </button>
           )}
         </li>
       ))}
