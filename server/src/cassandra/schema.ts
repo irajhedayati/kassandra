@@ -63,6 +63,16 @@ export async function getKeyspaces(client: CassandraClient): Promise<string[]> {
   return names;
 }
 
+/** Whether `keyspace` exists (system keyspaces included). */
+export async function keyspaceExists(client: CassandraClient, keyspace: string): Promise<boolean> {
+  const result = await client.execute(
+    'SELECT keyspace_name FROM system_schema.keyspaces WHERE keyspace_name = ?',
+    [keyspace],
+    { prepare: true },
+  );
+  return result.rows.length > 0;
+}
+
 export async function getTables(
   client: CassandraClient,
   keyspace: string,
@@ -83,6 +93,39 @@ export async function getTables(
   return names;
 }
 
+/** A row of system_schema.columns, or null when it lacks a name or type. */
+export function toColumnInfo(row: Record<string, unknown>): ColumnInfo | null {
+  const name = row['column_name'];
+  const cqlType = row['type'];
+  if (typeof name !== 'string' || typeof cqlType !== 'string') return null;
+  const positionRaw = row['position'];
+  const position =
+    typeof positionRaw === 'number' ? positionRaw : typeof positionRaw === 'bigint' ? Number(positionRaw) : -1;
+  return {
+    name,
+    cql_type: cqlType,
+    kind: normalizeKind(row['kind']),
+    position,
+    clustering_order: normalizeClusteringOrder(row['clustering_order']),
+  };
+}
+
+const KIND_ORDER: Record<ColumnKind, number> = { partition_key: 0, clustering: 1, regular: 2, static: 3 };
+
+/**
+ * Partition keys first, then clustering columns (each by position), then the
+ * regular and static columns, alphabetically.
+ */
+export function sortColumns(columns: ColumnInfo[]): ColumnInfo[] {
+  return [...columns].sort((a, b) => {
+    const ao = KIND_ORDER[a.kind];
+    const bo = KIND_ORDER[b.kind];
+    if (ao !== bo) return ao - bo;
+    if (a.kind === 'partition_key' || a.kind === 'clustering') return a.position - b.position;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export async function getTableSchema(
   client: CassandraClient,
   keyspace: string,
@@ -94,47 +137,9 @@ export async function getTableSchema(
     { prepare: true },
   );
 
-  const columns: ColumnInfo[] = [];
-  for (const row of result.rows) {
-    const name = row['column_name'];
-    const cqlType = row['type'];
-    if (typeof name !== 'string' || typeof cqlType !== 'string') continue;
-    const kind = normalizeKind(row['kind']);
-    const positionRaw = row['position'];
-    const position =
-      typeof positionRaw === 'number'
-        ? positionRaw
-        : typeof positionRaw === 'bigint'
-          ? Number(positionRaw)
-          : -1;
-    const clustering_order = normalizeClusteringOrder(row['clustering_order']);
-
-    columns.push({
-      name,
-      cql_type: cqlType,
-      kind,
-      position,
-      clustering_order,
-    });
-  }
-
-  // Sort partition + clustering keys by position; everything else alphabetically
-  // after the keys. Keep partition keys first, then clustering, then the rest.
-  columns.sort((a, b) => {
-    const order: Record<ColumnKind, number> = {
-      partition_key: 0,
-      clustering: 1,
-      regular: 2,
-      static: 3,
-    };
-    const ao = order[a.kind];
-    const bo = order[b.kind];
-    if (ao !== bo) return ao - bo;
-    if (a.kind === 'partition_key' || a.kind === 'clustering') {
-      return a.position - b.position;
-    }
-    return a.name.localeCompare(b.name);
-  });
+  const columns = sortColumns(
+    result.rows.map((row) => toColumnInfo(row as unknown as Record<string, unknown>)).filter((c) => c !== null),
+  );
 
   return {
     keyspace,

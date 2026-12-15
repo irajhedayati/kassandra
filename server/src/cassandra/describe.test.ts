@@ -257,14 +257,38 @@ describe('renderCreateIndex', () => {
   });
 });
 
-/** A client whose execute() answers by the table queried. */
-function fakeClient(rows: { keyspaces?: unknown[]; tables?: unknown[]; columns?: unknown[]; indexes?: unknown[] }) {
-  const execute = vi.fn(async (query: string, _params?: unknown[]) => {
-    const table = /FROM system_schema\.(\w+)/.exec(query)?.[1] as keyof typeof rows;
-    return { rows: rows[table] ?? [] };
+type Rows = Partial<
+  Record<'keyspaces' | 'tables' | 'columns' | 'indexes' | 'views' | 'types' | 'functions' | 'aggregates', unknown[]>
+>;
+
+/**
+ * A client whose execute() answers by the table queried; rows with a
+ * `table_name` / `view_name` only match a query for that name, as Cassandra
+ * would filter them.
+ */
+function fakeClient(rows: Rows) {
+  const execute = vi.fn(async (query: string, params: unknown[] = []) => {
+    const table = /FROM system_schema\.(\w+)/.exec(query)?.[1] as keyof Rows;
+    const name = /(?:table_name|view_name) = \?/.test(query) ? params[1] : undefined;
+    const matching = (rows[table] ?? []).filter((r) => {
+      const row = r as { table_name?: string; view_name?: string };
+      return name === undefined || (row.table_name ?? row.view_name ?? name) === name;
+    });
+    return { rows: matching };
   });
   return { client: { execute } as unknown as CassandraClient, execute };
 }
+
+/** A row of system_schema.views on shop.users, with one option. */
+const view = (overrides: Record<string, unknown>) => ({
+  keyspace_name: 'shop',
+  base_table_name: 'users',
+  include_all_columns: false,
+  where_clause: '',
+  comment: '',
+  id: types.Uuid.fromString('5a1c395e-b41f-11e5-9f22-ba0be0483c18'),
+  ...overrides,
+});
 
 describe('describeKeyspace', () => {
   it('reads system_schema.keyspaces for the keyspace', async () => {
@@ -275,6 +299,50 @@ describe('describeKeyspace', () => {
       "CREATE KEYSPACE shop WITH replication = {'class': 'SimpleStrategy', 'replication_factor': '1'} AND durable_writes = true;",
     );
     expect(execute.mock.calls[0]![1]).toEqual(['shop']);
+  });
+
+  it('follows CREATE KEYSPACE with the types (each after those it uses), functions and aggregates', async () => {
+    const { client } = fakeClient({
+      keyspaces: [{ keyspace_name: 'shop', durable_writes: true, replication: { class: 'SimpleStrategy', replication_factor: '1' } }],
+      types: [
+        { keyspace_name: 'shop', type_name: 'customer', field_names: ['name', 'home'], field_types: ['text', 'frozen<address>'] },
+        { keyspace_name: 'shop', type_name: 'address', field_names: ['street'], field_types: ['text'] },
+      ],
+      functions: [
+        {
+          keyspace_name: 'shop',
+          function_name: 'twice',
+          argument_names: ['x'],
+          argument_types: ['int'],
+          return_type: 'int',
+          language: 'java',
+          body: 'return x * 2;',
+          called_on_null_input: false,
+        },
+      ],
+      aggregates: [
+        {
+          keyspace_name: 'shop',
+          aggregate_name: 'total',
+          argument_types: ['int'],
+          return_type: 'int',
+          state_func: 'plus',
+          state_type: 'int',
+          final_func: null,
+          initcond: '0',
+        },
+      ],
+    });
+
+    const statements = splitCqlStatements(await describeKeyspace(client, 'shop'));
+
+    expect(statements.map((s) => s.text.split('\n')[0])).toEqual([
+      "CREATE KEYSPACE shop WITH replication = {'class': 'SimpleStrategy', 'replication_factor': '1'} AND durable_writes = true",
+      'CREATE TYPE shop.address (',
+      'CREATE TYPE shop.customer (',
+      'CREATE FUNCTION shop.twice(x int)',
+      'CREATE AGGREGATE shop.total(int)',
+    ]);
   });
 
   it('answers 404 for an unknown keyspace', async () => {
@@ -301,15 +369,78 @@ describe('describeTable', () => {
       "CREATE TABLE shop.users (\n    id uuid PRIMARY KEY,\n    name text\n) WITH comment = 'people';\n\n" +
         'CREATE INDEX users_name ON shop.users (name);',
     );
-    for (const call of execute.mock.calls) expect(call[1]).toEqual(['shop', 'users']);
+    for (const call of execute.mock.calls) {
+      // The keyspace's views are read to find those built on the table.
+      expect(call[1]).toEqual(String(call[0]).includes('system_schema.views') ? ['shop'] : ['shop', 'users']);
+    }
   });
 
-  it('answers 404 for an unknown table, without reading its columns', async () => {
+  it('appends the materialized views built on the table, by name, after its indexes', async () => {
+    const { client } = fakeClient({
+      tables: [{ keyspace_name: 'shop', table_name: 'users' }],
+      columns: [
+        { table_name: 'users', column_name: 'id', type: 'uuid', kind: 'partition_key', position: 0 },
+        { table_name: 'users', column_name: 'email', type: 'text', kind: 'regular', position: -1 },
+        { table_name: 'users_by_email', column_name: 'email', type: 'text', kind: 'partition_key', position: 0 },
+        { table_name: 'users_by_email', column_name: 'id', type: 'uuid', kind: 'clustering', position: 0, clustering_order: 'asc' },
+        { table_name: 'all_users', column_name: 'id', type: 'uuid', kind: 'partition_key', position: 0 },
+        { table_name: 'all_users', column_name: 'email', type: 'text', kind: 'clustering', position: 0, clustering_order: 'desc' },
+      ],
+      indexes: [{ table_name: 'users', index_name: 'users_email', kind: 'COMPOSITES', options: { target: 'email' } }],
+      views: [
+        view({ view_name: 'users_by_email', where_clause: 'email IS NOT NULL AND id IS NOT NULL' }),
+        view({ view_name: 'all_users', where_clause: 'id IS NOT NULL AND email IS NOT NULL', include_all_columns: true }),
+        view({ view_name: 'orders_by_day', base_table_name: 'orders' }),
+      ],
+    });
+
+    const statements = (await describeTable(client, 'shop', 'users')).split('\n\n');
+
+    expect(statements[0]).toMatch(/^CREATE TABLE shop\.users \(/);
+    expect(statements[1]).toBe('CREATE INDEX users_email ON shop.users (email);');
+    expect(statements.slice(2)).toEqual([
+      [
+        'CREATE MATERIALIZED VIEW shop.all_users AS',
+        '    SELECT *',
+        '    FROM shop.users',
+        '    WHERE id IS NOT NULL AND email IS NOT NULL',
+        '    PRIMARY KEY (id, email)',
+        "    WITH CLUSTERING ORDER BY (email DESC)\n    AND comment = '';",
+      ].join('\n'),
+      [
+        'CREATE MATERIALIZED VIEW shop.users_by_email AS',
+        '    SELECT email, id',
+        '    FROM shop.users',
+        '    WHERE email IS NOT NULL AND id IS NOT NULL',
+        '    PRIMARY KEY (email, id)',
+        "    WITH CLUSTERING ORDER BY (id ASC)\n    AND comment = '';",
+      ].join('\n'),
+    ]);
+  });
+
+  it('describes a materialized view asked for by name', async () => {
+    const { client } = fakeClient({
+      columns: [
+        { table_name: 'users_by_email', column_name: 'email', type: 'text', kind: 'partition_key', position: 0 },
+        { table_name: 'users_by_email', column_name: 'id', type: 'uuid', kind: 'clustering', position: 0 },
+      ],
+      views: [view({ view_name: 'users_by_email', where_clause: 'email IS NOT NULL AND id IS NOT NULL' })],
+    });
+
+    await expect(describeTable(client, 'shop', 'users_by_email')).resolves.toMatch(
+      /^CREATE MATERIALIZED VIEW shop\.users_by_email AS\n {4}SELECT email, id\n {4}FROM shop\.users\n/,
+    );
+  });
+
+  it('answers 404 for a name that is neither a table nor a view, without reading its columns', async () => {
     const { client, execute } = fakeClient({});
     await expect(describeTable(client, 'shop', 'nope')).rejects.toMatchObject({
       message: 'Table shop.nope not found.',
       status: 404,
     });
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls.map((c) => /FROM system_schema\.(\w+)/.exec(String(c[0]))?.[1])).toEqual([
+      'tables',
+      'views',
+    ]);
   });
 });
