@@ -19,11 +19,17 @@ Streamlit are no longer needed to run the current application.
 - **Datacenter-aware routing**: Prefer a local datacenter and fall back to remote ones only when needed. Datacenter
   names autocomplete from the connected cluster, and an unknown name is rejected with the list of valid ones.
 - **Schema explorer**: Search keyspaces and tables, refresh schema lists, and favorite keyspaces.
+- **Show CQL**: See a table's `CREATE TABLE` and `CREATE INDEX` statements, or a keyspace's `CREATE KEYSPACE`, laid out
+  like `cqlsh DESCRIBE`; copy them or open them in the CQL editor.
 - **Keyspace and table creation**: Create keyspaces and tables from guided dialogs with validation, built-in help, and a
   live CQL preview.
 - **Data browser**: Browse paginated rows, apply column filters (including map keys and values), sort and filter the
   loaded page, copy rows as MD, CSV, TSV, or JSON, export the whole table or filtered view to a file, and open
   individual records in a details dialog.
+- **TTL and write time**: See when each cell was written and when it expires, in the grid and the row details, and
+  include them when copying or exporting.
+- **Export to a file**: Download a whole table, a filtered view, or a query's result as CSV, TSV, JSON, or NDJSON,
+  streamed page by page from the server, with an optional row limit.
 - **Schema-driven forms**: Generate INSERT and UPDATE statements for review and execution in the CQL editor, with
   type-aware inputs and entry-by-entry editors for map, list, and set columns.
 - **Record deletion**: Delete a selected row after confirmation.
@@ -31,6 +37,10 @@ Streamlit are no longer needed to run the current application.
 - **CQL editor**: Write queries with syntax highlighting and completion, run several `;`-separated statements one by
   one with a per-statement report, page through results, copy or export them, and see when they ran and how long they
   took.
+- **Consistency per query**: Run a query at another consistency level, or another serial consistency for lightweight
+  transactions, without editing the profile.
+- **Query history**: Every run of the editor is kept per connection profile; search it, reopen a query with its
+  parameters, or save it.
 - **CQL formatting**: Reformat a query for readability with one click.
 - **Saved parametrized queries**: Use `:name` placeholders bound as typed parameters, and save, reopen, edit, import,
   and export queries.
@@ -231,9 +241,6 @@ browser copies its connection identity, so use a new tab or window instead.
 
 #### Read-only profiles
 
-![Image4.png](Image4.png)
-![Image3.png](Image3.png)
-
 Tick **Read-only** in a profile to browse a cluster, such as production, without the risk of changing it. While
 connected with a read-only profile:
 
@@ -244,6 +251,10 @@ connected with a read-only profile:
 - The **Insert Record** tab, **Edit** and **Delete** in the row details, and the **+** buttons that create keyspaces
   and tables are hidden.
 - The sidebar shows a **Read-only** badge next to the connection status.
+
+![The Read-only setting in the connection profile dialog](images/read-only-setting.png)
+
+<img src="images/read-only-badge.png" alt="The Read-only badge next to the connection status" width="284" />
 
 Browsing, filtering, copying rows and Kassandra's own settings (column settings in Table Info, saved queries and
 favorites) work as usual. The check is made by the Kassandra server, not just hidden in the browser, but it is not a
@@ -654,15 +665,16 @@ never sent back to the browser: the password field shows that one is saved, and 
 
 The default. Profiles, favorites, and saved queries are in `config.json`; column metadata is one file per connection and
 table in `tables/` (`<connection>-<keyspace>.<table>.json`; characters other than letters, digits and `_` are
-percent-encoded), and each profile's query history is one file in `history/` (`<connection>.json`, encoded the same way). The directory is `KASSANDRA_HOME` if set, else the **Location** chosen on the Configuration page, else
+percent-encoded), and each profile's query history is one file in `history/` (`<connection>.json`, encoded the same
+way). The directory is `KASSANDRA_HOME` if set, else the **Location** chosen on the Configuration page, else
 `~/.kassandra`. Choosing an empty location copies the current configuration there (the old files are left in place); a
 location that already holds a configuration is used as is.
 
 #### SQLite
 
 A single database file with a relational schema (connections and their hosts, favorite keyspaces, saved queries and
-their parameters, per-table column metadata, and query history). Set the **Database file**; the default is `kassandra.db` in the
-configuration directory. The schema is created and upgraded automatically at startup.
+their parameters, per-table column metadata, and query history). Set the **Database file**; the default is
+`kassandra.db` in the configuration directory. The schema is created and upgraded automatically at startup.
 
 #### PostgreSQL and MySQL / MariaDB
 
@@ -686,8 +698,9 @@ For deployments, set `KASSANDRA_STORAGE=postgres` or `mysql` and `KASSANDRA_DB_U
 Enter the **Project ID**, a **Collection** (default `kassandra`), and a **Service-account key** (paste the JSON key
 file;
 leave it empty to use Application Default Credentials). The service account needs read/write access to Firestore, for
-example the role *Cloud Datastore User*. The `config` document and one `tables~<connection>-<keyspace>.<table>` document
-per table are stored in the collection, next to `@version` and `@lock` documents.
+example the role *Cloud Datastore User*. The `config` document, one `tables~<connection>-<keyspace>.<table>` document
+per table and one `history~<connection>` document per profile are stored in the collection, next to `@version` and
+`@lock` documents.
 
 For deployments, set `KASSANDRA_STORAGE=firestore` with `KASSANDRA_FIRESTORE_PROJECT`, `KASSANDRA_FIRESTORE_CREDENTIALS`
 (the key's JSON or the path of the key file), and `KASSANDRA_FIRESTORE_COLLECTION`. `FIRESTORE_EMULATOR_HOST=host:port`
@@ -703,7 +716,30 @@ in the same storage (a `backups` directory for JSON files).
 Upgrading from 1.5.0 moves column metadata out of `config.json` into per-table files. Because 1.5.0 did not record which
 connection the metadata belonged to, it is copied to every connection.
 
-For source installations, `HOST` and `PORT` control the server's listening address and port; defaults are `127.0.0.1`
-and `8501`. The Docker image sets `HOST=0.0.0.0` so the published port is reachable.
+Upgrading from 1.6.0 adds the [Read-only](#read-only-profiles) setting to every connection profile, turned off, so
+existing profiles stay writable, and adds the storage for the query history (`history/` files, `history~` documents in
+Firestore, or the `query_history` tables). A Kassandra older than 1.7.0 sharing the same storage does not know about
+read-only profiles and lets them write, so upgrade every instance that shares it.
+
+### Environment variables
+
+Variables that name a storage setting fix it and disable it on the Configuration page.
+
+| Variable                          | Default                         | Description                                                                         |
+|-----------------------------------|---------------------------------|-------------------------------------------------------------------------------------|
+| `HOST`                            | `127.0.0.1`                     | Address the server listens on (the Docker image sets `0.0.0.0`).                    |
+| `PORT`                            | `8501`                          | Port the server listens on.                                                         |
+| `KASSANDRA_HOME`                  | `~/.kassandra`                  | Directory of the JSON files backend; fixes **Location** on the Configuration page.  |
+| `KASSANDRA_STORAGE`               | `file`                          | Storage backend: `file`, `sqlite`, `postgres`, `mysql`, or `firestore`.             |
+| `KASSANDRA_SQLITE_PATH`           | `kassandra.db` in the directory | SQLite database file.                                                               |
+| `KASSANDRA_DB_URL`                | none                            | PostgreSQL or MySQL / MariaDB connection URL.                                       |
+| `KASSANDRA_DB_SCHEMA`             | `public`                        | PostgreSQL schema for the tables.                                                   |
+| `KASSANDRA_FIRESTORE_PROJECT`     | none                            | Firebase project ID.                                                                |
+| `KASSANDRA_FIRESTORE_CREDENTIALS` | Application Default Credentials | Service-account key JSON, or the path of the key file.                              |
+| `KASSANDRA_FIRESTORE_COLLECTION`  | `kassandra`                     | Firestore collection.                                                               |
+| `FIRESTORE_EMULATOR_HOST`         | none                            | `host:port` of a Firestore emulator to use instead of Firestore.                    |
+| `KASSANDRA_SESSION_IDLE_MINUTES`  | `120`                           | Idle minutes before a tab's Cassandra connection is closed.                         |
+| `KASSANDRA_HISTORY_LIMIT`         | `200`                           | Query history entries kept per connection profile; the oldest are dropped first.    |
+| `KASSANDRA_HISTORY_VALUES`        | `true`                          | `false` (or `0`, `no`, `off`) records only the names and types of query parameters. |
 
 See the [demo walkthrough](demo.md) for sample keyspaces, tables, and CQL data used in the screenshots.

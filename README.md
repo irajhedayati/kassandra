@@ -77,8 +77,10 @@ Explore keyspaces and tables, inspect and modify data, run CQL, and manage Cassa
 | **Datacenter-aware Routing**     | Prefer a selected local DC and fall back to remote DCs when necessary.                 |
 | **DC Validation & Autocomplete** | Discover available datacenters and prevent invalid DC configuration.                   |
 | **Schema Browser**               | Search keyspaces and tables, see partition and clustering keys, and star favorites.    |
+| **Show CQL**                     | See a table's or keyspace's CREATE statements, laid out like `cqlsh DESCRIBE`.         |
 | **Create Keyspaces & Tables**    | Guided dialogs with validation, a live CQL preview, and built-in help.                 |
 | **Data Browser**                 | Page through rows, filter by column (including map keys and values), and sort.         |
+| **TTL & Write Time**             | See when each cell was written and when it expires; include them in copies and files.  |
 | **Copy Results**                 | Copy rows from the grid or the CQL results as MD, CSV, TSV, or JSON.                   |
 | **Export to a File**             | Download a whole table, a filtered view or a query's result as CSV, TSV, JSON, NDJSON. |
 | **Schema-aware CRUD**            | Insert, update, and delete rows through forms built from the table schema.             |
@@ -86,6 +88,8 @@ Explore keyspaces and tables, inspect and modify data, run CQL, and manage Cassa
 | **Prepared Statements**          | Values are always bound as parameters, never pasted into the CQL text.                 |
 | **CQL Editor**                   | Monaco editor with completion; run many statements with a per-statement report.        |
 | **Parametrized Queries**         | Use `:name` placeholders, bound as typed parameters.                                   |
+| **Consistency per Query**        | Run a query at another consistency or serial consistency without editing the profile.  |
+| **Query History**                | Every run is kept per profile: search it, reopen a query with its parameters, save it. |
 | **Saved Queries**                | Save, reopen, and edit queries; share them with JSON export and import.                |
 | **CQL Formatting**               | Reformat a query for readability with one click.                                       |
 | **Column Customization**         | Hide columns, show text as JSON or enum, and define key schemas for map columns.       |
@@ -178,7 +182,9 @@ which also has the **Appearance** setting (Light, Dark or System).
 
 Switching copies the current configuration into an empty storage and leaves the old one in place. PostgreSQL, MySQL and
 Firestore can be shared by a whole team. Passwords and service-account keys stay on the server. Older configurations
-are upgraded automatically at startup. See [Configuration](docs/index.md#configuration) in the user guide for details.
+are upgraded automatically at startup. The query history keeps the latest 200 runs per profile
+(`KASSANDRA_HISTORY_LIMIT`); set `KASSANDRA_HISTORY_VALUES=false` to leave parameter values out of it. See
+[Configuration](docs/index.md#configuration) in the user guide for details.
 
 ### Datacenter selection
 
@@ -200,7 +206,7 @@ The form auto-completes the field from the currently-connected cluster's DC list
 already connected to a cluster), so you don't have to memorize names. Programmatically, the list is also exposed at
 `GET /api/profiles/datacenters` while connected.
 
-See [docs/index.md](docs/index.md) for the user guide and the [v1.6.0 release notes](docs/release-notes/v1.6.0.md) for the latest changes.
+See [docs/index.md](docs/index.md) for the user guide and the [v1.7.0 release notes](docs/release-notes/v1.7.0.md) for the latest changes.
 
 ## Contributing
 
