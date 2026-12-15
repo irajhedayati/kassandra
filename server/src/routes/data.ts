@@ -11,7 +11,9 @@
  *
  * All routes:
  *   - Call `requireSession()` first; the write routes call `requireWritableSession()`,
- *     which also refuses (403) while the connected profile is read-only.
+ *     which also refuses (403) while the connected profile is read-only, and
+ *     refuse (400) a materialized view, which Cassandra doesn't let anyone
+ *     write to (it maintains the view from its base table).
  *   - Validate the body with zod.
  *   - On success, return a QueryResponse envelope (`success: true|false`).
  *   - On unhandled error, return `{ success: false, message }` with the error's
@@ -35,6 +37,7 @@ import {
 } from '@kassandra/shared';
 import { requireSession, requireWritableSession } from '../cassandra/state.js';
 import { getTableSchema } from '../cassandra/schema.js';
+import { getViewBaseTable } from '../cassandra/schemaObjects.js';
 import { CassandraRepository } from '../cassandra/repository.js';
 import { sendExportError, streamExport } from '../export/stream.js';
 
@@ -135,6 +138,19 @@ function runQuery(
   };
 }
 
+/** Throws a 400 when `keyspace.table` is a materialized view. */
+async function refuseView(
+  client: Parameters<typeof getViewBaseTable>[0],
+  keyspace: string,
+  table: string,
+  action: string,
+): Promise<void> {
+  const base = await getViewBaseTable(client, keyspace, table);
+  if (base === null) return;
+  const message = `${action} is not possible in ${keyspace}.${table}: it is a materialized view, which Cassandra keeps in sync with its base table ${keyspace}.${base}. Write to ${base} instead.`;
+  throw Object.assign(new Error(message), { status: 400 });
+}
+
 // ---------- routes ----------
 
 dataRouter.post(
@@ -160,6 +176,7 @@ dataRouter.post(
     const { keyspace, table } = paramsKsT(req);
     const body = insertBodySchema.parse(req.body ?? {});
     const ctx = requireWritableSession('Inserting rows');
+    await refuseView(ctx.client, keyspace, table, 'Inserting rows');
     const schema = await getTableSchema(ctx.client, keyspace, table);
     const repo = new CassandraRepository(ctx.client);
     const out = await repo.insertRow(schema, body.values as Row);
@@ -181,6 +198,7 @@ dataRouter.put(
     const { keyspace, table } = paramsKsT(req);
     const body = updateBodySchema.parse(req.body ?? {});
     const ctx = requireWritableSession('Updating rows');
+    await refuseView(ctx.client, keyspace, table, 'Updating rows');
     const schema = await getTableSchema(ctx.client, keyspace, table);
     const repo = new CassandraRepository(ctx.client);
     const out = await repo.updateRow(
@@ -206,6 +224,7 @@ dataRouter.delete(
     const { keyspace, table } = paramsKsT(req);
     const body = deleteBodySchema.parse(req.body ?? {});
     const ctx = requireWritableSession('Deleting rows');
+    await refuseView(ctx.client, keyspace, table, 'Deleting rows');
     const schema = await getTableSchema(ctx.client, keyspace, table);
     const repo = new CassandraRepository(ctx.client);
     const out = await repo.deleteRow(schema, body.keys as Row);

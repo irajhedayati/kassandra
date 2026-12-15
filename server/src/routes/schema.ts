@@ -5,9 +5,10 @@
  *
  *   GET /keyspaces                          → ApiOk<KeyspaceList>
  *   POST /keyspaces                         → CREATE KEYSPACE; ApiOk<{ keyspace }>
- *   GET /keyspaces/:ks/tables               → ApiOk<TableList>
+ *   GET /keyspaces/:ks/tables               → ApiOk<TableList>: tables and materialized views
  *   POST /keyspaces/:ks/tables              → CREATE TABLE; ApiOk<{ table }>
  *   GET /keyspaces/:ks/tables/:t            → ApiOk<TableSchema>, with the table's indexes and views
+ *                                             (and `view`, its definition, when :t is a materialized view)
  *   GET /keyspaces/:ks/objects              → ApiOk<KeyspaceObjects>: views, types, functions, aggregates
  *   GET /keyspaces/:ks/cql                  → ApiOk<SchemaCql>, the CREATE KEYSPACE statement
  *   GET /keyspaces/:ks/tables/:t/cql        → ApiOk<SchemaCql>, CREATE TABLE plus its CREATE INDEX statements
@@ -33,7 +34,7 @@ import type {
 } from '@kassandra/shared';
 import { buildCreateKeyspaceCql } from '../cassandra/keyspace.js';
 import { describeKeyspace, describeTable } from '../cassandra/describe.js';
-import { getKeyspaceObjects, getTableIndexes, getViews } from '../cassandra/schemaObjects.js';
+import { getKeyspaceObjects, getTableIndexes, getViewNames, getViewsOf } from '../cassandra/schemaObjects.js';
 import { requireSession, requireWritableSession } from '../cassandra/state.js';
 import {
   getKeyspaces,
@@ -95,8 +96,8 @@ schemaRouter.get(
     try {
       const ctx = requireSession();
       const keyspace = requireStringParam(req, 'keyspace');
-      const tables = await getTables(ctx.client, keyspace);
-      res.json({ ok: true, data: { tables } });
+      const [tables, views] = await Promise.all([getTables(ctx.client, keyspace), getViewNames(ctx.client, keyspace)]);
+      res.json({ ok: true, data: { tables, views } });
     } catch (err) {
       next(err);
     }
@@ -132,12 +133,12 @@ schemaRouter.get(
       const ctx = requireSession();
       const keyspace = requireStringParam(req, 'keyspace');
       const table = requireStringParam(req, 'table');
-      const [schema, indexes, views] = await Promise.all([
+      const [schema, indexes, { views, view }] = await Promise.all([
         getTableSchema(ctx.client, keyspace, table),
         getTableIndexes(ctx.client, keyspace, table),
-        getViews(ctx.client, keyspace, table),
+        getViewsOf(ctx.client, keyspace, table),
       ]);
-      res.json({ ok: true, data: { ...schema, indexes, views } });
+      res.json({ ok: true, data: { ...schema, indexes, views, ...(view ? { view } : {}) } });
     } catch (err) {
       next(err);
     }

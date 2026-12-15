@@ -36,6 +36,61 @@ describe('SchemaNavigator', () => {
   });
 });
 
+describe('SchemaNavigator tables and views', () => {
+  const openTables = async (user: ReturnType<typeof renderWithProviders>['user'], placeholder: string) =>
+    user.click(await screen.findByRole('button', { name: new RegExp(placeholder) }));
+
+  it('lists the views under their own heading, after the tables, and selects one', async () => {
+    mockApi({
+      ...schemaRoutes(false),
+      'GET /api/schema/keyspaces/ks/tables': ok({ tables: ['orders', 'users'], views: ['users_by_email'] }),
+    });
+    useSelection.setState({ keyspace: 'ks', table: null });
+    const { user } = renderWithProviders(<SchemaNavigator />);
+
+    await openTables(user, 'Select table or view');
+    const list = screen.getByRole('list');
+    // Headings are presentational rows, not options.
+    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Select table or view',
+      'Tables',
+      'orders',
+      'users',
+      'Views',
+      'users_by_email',
+    ]);
+    await user.click(within(list).getByRole('button', { name: 'users_by_email' }));
+    expect(useSelection.getState().table).toBe('users_by_email');
+  });
+
+  it('hides a heading whose entries the search filters out', async () => {
+    mockApi({
+      ...schemaRoutes(false),
+      'GET /api/schema/keyspaces/ks/tables': ok({ tables: ['orders'], views: ['users_by_email'] }),
+    });
+    useSelection.setState({ keyspace: 'ks', table: null });
+    const { user } = renderWithProviders(<SchemaNavigator />);
+
+    await openTables(user, 'Select table or view');
+    await user.type(screen.getByPlaceholderText('Search…'), 'email');
+    expect(screen.queryByText('Tables')).not.toBeInTheDocument();
+    expect(screen.getByText('Views')).toBeInTheDocument();
+    // Enter picks the first match, as without headings.
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(useSelection.getState().table).toBe('users_by_email');
+  });
+
+  it('has no headings in a keyspace without views', async () => {
+    mockApi({ ...schemaRoutes(false), 'GET /api/schema/keyspaces/ks/tables': ok({ tables: ['t'], views: [] }) });
+    useSelection.setState({ keyspace: 'ks', table: null });
+    const { user } = renderWithProviders(<SchemaNavigator />);
+
+    await openTables(user, 'Select table');
+    expect(screen.queryByText('Tables')).not.toBeInTheDocument();
+    expect(screen.queryByText('Views')).not.toBeInTheDocument();
+  });
+});
+
 describe('SchemaNavigator Show CQL', () => {
   it('is disabled until a keyspace is selected', async () => {
     mockApi(schemaRoutes(false));

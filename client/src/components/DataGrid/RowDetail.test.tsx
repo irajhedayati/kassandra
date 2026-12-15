@@ -61,6 +61,40 @@ describe('RowDetail', () => {
     });
   });
 
+  describe('for a materialized view', () => {
+    const viewSchema: TableSchema = {
+      ...schema,
+      table_name: 't_by_v',
+      view: {
+        keyspace: 'ks',
+        name: 't_by_v',
+        baseTable: 't',
+        whereClause: 'v IS NOT NULL AND k IS NOT NULL',
+        includeAllColumns: true,
+        columns: schema.columns,
+        cql: 'CREATE MATERIALIZED VIEW ks.t_by_v AS ...;',
+      },
+    };
+    const renderView = () =>
+      renderWithProviders(
+        <RowDetail open keyspace="ks" table="t_by_v" schema={viewSchema} row={{ k: 1, v: 'a' }} onClose={() => {}} />,
+      );
+
+    it('offers no Edit or Delete with a writable profile, pointing to the base table', async () => {
+      mockApi({ 'GET /api/profiles/status': ok(connectionStatus()) });
+      const { queryClient, user } = renderView();
+      await waitForQuery(queryClient, ['connection', 'status']);
+
+      expect(
+        screen.getByText('t_by_v is a materialized view, which Cassandra keeps in sync with its base table t: edit or delete the row there.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Delete/ })).not.toBeInTheDocument();
+      await pressAltD(user);
+      expect(confirmation()).not.toBeInTheDocument();
+    });
+  });
+
   it('brings Edit and Delete back, without a reload, when the tab reconnects with a writable profile', async () => {
     const api = mockApi({ 'GET /api/profiles/status': ok(connectionStatus({ readOnly: true })) });
     const { queryClient } = renderRowDetail();

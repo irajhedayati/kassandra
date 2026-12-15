@@ -5,12 +5,24 @@
  * the filter text is empty. Visual/interaction behavior follows Preline's
  * "Advanced Select" pattern (checkmark on selection, keyboard navigation,
  * clear button): https://preline.co/docs/components/advanced-select.html
+ *
+ * With `groups`, the options are listed under their group's heading (groups
+ * left empty by the filter are hidden); the keyboard moves through the
+ * options only.
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 
+export interface SearchableSelectGroup {
+  label: string;
+  options: string[];
+}
+
 interface SearchableSelectProps {
   value: string | null;
-  options: string[];
+  /** The options, when they are not in `groups`. */
+  options?: string[];
+  /** Options under headings; takes the place of `options`. */
+  groups?: SearchableSelectGroup[];
   placeholder: string;
   disabled?: boolean;
   onChange: (value: string | null) => void;
@@ -22,7 +34,7 @@ export interface SearchableSelectHandle {
 }
 
 export const SearchableSelect = forwardRef<SearchableSelectHandle, SearchableSelectProps>(
-  function SearchableSelect({ value, options, placeholder, disabled, onChange }, ref) {
+  function SearchableSelect({ value, options = [], groups, placeholder, disabled, onChange }, ref) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -42,11 +54,14 @@ export const SearchableSelect = forwardRef<SearchableSelectHandle, SearchableSel
     return () => document.removeEventListener('mousedown', onClickOutside);
   }, [open]);
 
-  const filtered = useMemo(() => {
+  const sections = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return options;
-    return options.filter((o) => o.toLowerCase().includes(q));
-  }, [options, filter]);
+    const all: { label: string | null; options: string[] }[] = groups ?? [{ label: null, options }];
+    return all
+      .map((g) => ({ label: g.label, options: q ? g.options.filter((o) => o.toLowerCase().includes(q)) : g.options }))
+      .filter((g) => g.options.length > 0);
+  }, [groups, options, filter]);
+  const filtered = useMemo(() => sections.flatMap((g) => g.options), [sections]);
 
   useEffect(() => {
     if (!open) return;
@@ -56,8 +71,8 @@ export const SearchableSelect = forwardRef<SearchableSelectHandle, SearchableSel
 
   useEffect(() => {
     if (!open) return;
-    const item = listRef.current?.children[activeIndex] as HTMLElement | undefined;
-    item?.scrollIntoView({ block: 'nearest' });
+    const item = listRef.current?.querySelector<HTMLElement>(`[data-row="${activeIndex}"]`);
+    item?.scrollIntoView?.({ block: 'nearest' });
   }, [activeIndex, open]);
 
   const select = (option: string | null) => {
@@ -149,7 +164,7 @@ export const SearchableSelect = forwardRef<SearchableSelectHandle, SearchableSel
             className="w-full border-b border-ink-700 bg-ink-900 px-3 py-2 text-sm text-ink-100 focus:outline-none"
           />
           <ul ref={listRef} className="max-h-56 overflow-auto py-1">
-            <li>
+            <li data-row={0}>
               <button
                 type="button"
                 onMouseEnter={() => setActiveIndex(0)}
@@ -164,24 +179,38 @@ export const SearchableSelect = forwardRef<SearchableSelectHandle, SearchableSel
             {filtered.length === 0 && (
               <li className="px-3 py-1.5 text-sm text-ink-500">No matches</li>
             )}
-            {filtered.map((option, i) => {
-              const rowIndex = i + 1;
-              const selected = option === value;
-              return (
-                <li key={option}>
-                  <button
-                    type="button"
-                    onMouseEnter={() => setActiveIndex(rowIndex)}
-                    onClick={() => select(option)}
-                    className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-sm ${
-                      rowIndex === activeIndex ? 'bg-ink-700' : 'hover:bg-ink-700'
-                    } ${selected ? 'text-white' : 'text-ink-100'}`}
-                  >
-                    <span>{option}</span>
-                    {selected && <span className="ml-2 text-blue-400">✓</span>}
-                  </button>
-                </li>
-              );
+            {sections.flatMap((section, s) => {
+              const before = sections.slice(0, s).reduce((n, g) => n + g.options.length, 0);
+              const items = section.options.map((option, i) => {
+                const rowIndex = before + i + 1;
+                const selected = option === value;
+                return (
+                  <li key={option} data-row={rowIndex}>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setActiveIndex(rowIndex)}
+                      onClick={() => select(option)}
+                      className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-sm ${
+                        rowIndex === activeIndex ? 'bg-ink-700' : 'hover:bg-ink-700'
+                      } ${selected ? 'text-white' : 'text-ink-100'}`}
+                    >
+                      <span>{option}</span>
+                      {selected && <span className="ml-2 text-blue-400">✓</span>}
+                    </button>
+                  </li>
+                );
+              });
+              if (!section.label) return items;
+              return [
+                <li
+                  key={`group:${section.label}`}
+                  role="presentation"
+                  className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-500"
+                >
+                  {section.label}
+                </li>,
+                ...items,
+              ];
             })}
           </ul>
         </div>

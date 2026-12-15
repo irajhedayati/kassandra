@@ -1,6 +1,7 @@
 /**
  * Table info panel: schema readout (column name, type, key kind, hide,
- * map-schema editor for map columns).
+ * map-schema editor for map columns). For a materialized view it also shows
+ * the base table (a link that selects it) and the view's WHERE clause.
  *
  * Edits are held in local draft state and only persisted when the user
  * clicks Save; Cancel discards them and reverts to the last saved metadata.
@@ -26,6 +27,7 @@ import { MapSchemaEditor } from '../Dialogs/MapSchemaEditor.js';
 import { ImportSchemaDialog } from '../Dialogs/ImportSchemaDialog.js';
 import { ShowCqlDialog } from '../Dialogs/ShowCqlDialog.js';
 import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
+import { useSelection } from '../../state/selection.js';
 
 interface Props {
   keyspace: string;
@@ -77,6 +79,7 @@ function parseEnumValuesText(text: string): string[] {
 
 export function TableInfo({ keyspace, table }: Props) {
   const queryClient = useQueryClient();
+  const setTable = useSelection((s) => s.setTable);
   const [mapEditor, setMapEditor] = useState<MapEditorTarget | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [cqlOpen, setCqlOpen] = useState(false);
@@ -220,15 +223,21 @@ export function TableInfo({ keyspace, table }: Props) {
     setMapEditor(null);
   };
 
+  const view = schemaQuery.data.view ?? null;
+
   return (
     <div>
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Table Schema</h2>
+        <h2 className="text-lg font-semibold">{view ? 'View Schema' : 'Table Schema'}</h2>
         <div className="flex gap-2">
           <button
             type="button"
             onClick={() => setCqlOpen(true)}
-            title="The CREATE TABLE statement of this table, with its options and indexes"
+            title={
+              view
+                ? 'The CREATE MATERIALIZED VIEW statement of this view, with its options'
+                : 'The CREATE TABLE statement of this table, with its options and indexes'
+            }
             className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
           >
             Show CQL
@@ -262,6 +271,34 @@ export function TableInfo({ keyspace, table }: Props) {
           </button>
         </div>
       </div>
+      {view && (
+        <section
+          aria-label="View definition"
+          className="mb-4 space-y-2 rounded border border-slate-200 bg-slate-50 px-4 py-3 text-sm"
+        >
+          <p className="text-slate-600">
+            Materialized view of{' '}
+            <button
+              type="button"
+              onClick={() => setTable(view.baseTable)}
+              title={`Open ${view.baseTable}`}
+              className="font-mono font-medium text-blue-700 dark:text-blue-300 underline-offset-2 hover:underline"
+            >
+              {view.baseTable}
+            </button>
+            {view.includeAllColumns ? ', with all its columns' : ''}. It is read-only: Cassandra keeps it in sync
+            with the base table, so rows are inserted, edited and deleted there.
+          </p>
+          {view.whereClause && (
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Where</div>
+              <code className="block whitespace-pre-wrap break-words font-mono text-xs text-slate-800">
+                {view.whereClause}
+              </code>
+            </div>
+          )}
+        </section>
+      )}
       <div className="overflow-x-auto rounded border border-slate-200 bg-white">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase text-slate-600">
