@@ -1,7 +1,8 @@
 /**
- * Show CQL: the CREATE KEYSPACE or CREATE TABLE (plus CREATE INDEX)
- * statement of the keyspace or table, as the server rebuilds it from
- * system_schema, in a read-only editor with Copy and Open in CQL editor.
+ * Show CQL: the statements of the keyspace (CREATE KEYSPACE, then its types,
+ * functions and aggregates) or table (CREATE TABLE, then its indexes and
+ * views), as the server rebuilds them from system_schema, in a read-only
+ * editor with Copy and Open in CQL editor.
  * Esc closes it.
  */
 import { useEffect, useRef, useState } from 'react';

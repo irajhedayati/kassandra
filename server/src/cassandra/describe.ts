@@ -2,69 +2,35 @@
  * CREATE KEYSPACE / CREATE TABLE statements rebuilt from system_schema, laid
  * out like `cqlsh DESCRIBE`: identifiers quoted only when needed, the
  * table's options in alphabetical order after CLUSTERING ORDER BY, and its
- * secondary indexes as CREATE INDEX statements after it.
+ * secondary indexes as CREATE INDEX statements after it, then the
+ * materialized views built on it. A keyspace is followed by its types (each
+ * after the types it uses), functions and aggregates, but not its tables,
+ * which have their own. The other objects' statements are built in
+ * schemaObjects.ts.
  *
  * The render functions take the rows as the driver returns them (maps as Map
  * or plain objects, blobs as Buffer), so they are unit-tested from fixtures.
  */
 import type { Client as CassandraClient } from 'cassandra-driver';
-import type { ColumnInfo, TableSchema } from '@kassandra/shared';
+import type { AggregateInfo, ColumnInfo, FunctionInfo, TableSchema, UserTypeInfo, ViewInfo } from '@kassandra/shared';
 import { getTableSchema } from './schema.js';
+import { cqlIdentifier, cqlLiteral, optionClauses } from './cqlText.js';
+import {
+  getAggregates,
+  getFunctions,
+  getTypes,
+  getView,
+  getViews,
+  renderCreateIndex,
+  sortTypesByDependency,
+  type IndexRow,
+} from './schemaObjects.js';
 
-/**
- * Reserved CQL keywords (Cassandra 3 to 5): names that are one must be quoted.
- * Quoting a name that doesn't need it is harmless, so the list errs on the
- * side of including words.
- */
-const RESERVED = new Set([
-  'add', 'allow', 'alter', 'and', 'apply', 'asc', 'authorize', 'batch', 'begin', 'between', 'by',
-  'columnfamily', 'create', 'default', 'delete', 'desc', 'describe', 'drop', 'entries', 'execute',
-  'for', 'from', 'full', 'grant', 'if', 'in', 'index', 'infinity', 'insert', 'into', 'is',
-  'keyspace', 'limit', 'materialized', 'mbean', 'mbeans', 'modify', 'nan', 'norecursive', 'not',
-  'null', 'of', 'on', 'or', 'order', 'primary', 'rename', 'replace', 'restrict', 'revoke', 'schema',
-  'select', 'set', 'table', 'to', 'token', 'truncate', 'unlogged', 'unrestrict', 'unset', 'update',
-  'use', 'using', 'view', 'where', 'with',
-]);
-
-/** A CQL identifier, double-quoted only when it isn't a plain lower-case, non-reserved name. */
-export function cqlIdentifier(name: string): string {
-  if (/^[a-z][a-z0-9_]*$/.test(name) && !RESERVED.has(name)) return name;
-  return `"${name.replace(/"/g, '""')}"`;
-}
-
-const quoteString = (s: string): string => `'${s.replace(/'/g, "''")}'`;
-
-/** Options Cassandra stores as doubles; shown with a decimal point, as cqlsh does. */
-const DOUBLE_OPTIONS = new Set([
-  'bloom_filter_fp_chance',
-  'crc_check_chance',
-  'dclocal_read_repair_chance',
-  'read_repair_chance',
-]);
+export { cqlIdentifier } from './cqlText.js';
+export { renderCreateIndex, type IndexRow } from './schemaObjects.js';
 
 /** Columns of system_schema.tables that are not settable table options. */
 const NOT_OPTIONS = new Set(['keyspace_name', 'table_name', 'id', 'flags']);
-
-function entriesOf(value: unknown): [string, unknown][] | null {
-  if (value instanceof Map) return [...value.entries()].map(([k, v]) => [String(k), v]);
-  if (value !== null && typeof value === 'object' && !Buffer.isBuffer(value)) {
-    const proto = Object.getPrototypeOf(value);
-    if (proto === Object.prototype || proto === null) return Object.entries(value);
-  }
-  return null;
-}
-
-/** A CQL literal for a table/keyspace option value. */
-function cqlLiteral(value: unknown, double = false): string {
-  if (typeof value === 'string') return quoteString(value);
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (typeof value === 'number') return double && Number.isInteger(value) ? value.toFixed(1) : String(value);
-  if (Buffer.isBuffer(value)) return `0x${value.toString('hex')}`;
-  const entries = entriesOf(value);
-  if (entries) return `{${entries.map(([k, v]) => `${quoteString(k)}: ${cqlLiteral(v)}`).join(', ')}}`;
-  // Driver numeric types (Long, BigDecimal, ...) print as their CQL literal.
-  return String(value);
-}
 
 /** A row of system_schema.keyspaces. */
 export interface KeyspaceRow {
@@ -73,46 +39,41 @@ export interface KeyspaceRow {
   replication: unknown;
 }
 
-export function renderCreateKeyspace(row: KeyspaceRow): string {
-  return (
+/** The keyspace-level objects written after CREATE KEYSPACE. */
+export interface KeyspaceDefinitions {
+  types: UserTypeInfo[];
+  functions: FunctionInfo[];
+  aggregates: AggregateInfo[];
+}
+
+/**
+ * CREATE KEYSPACE, then the types (each after those it uses), functions and
+ * aggregates (which may use the functions), as cqlsh DESCRIBE orders them.
+ */
+export function renderCreateKeyspace(
+  row: KeyspaceRow,
+  { types, functions, aggregates }: KeyspaceDefinitions = { types: [], functions: [], aggregates: [] },
+): string {
+  const keyspace =
     `CREATE KEYSPACE ${cqlIdentifier(row.keyspace_name)} WITH replication = ${cqlLiteral(row.replication)}` +
-    ` AND durable_writes = ${row.durable_writes === false ? 'false' : 'true'};`
-  );
-}
-
-/** A row of system_schema.indexes. */
-export interface IndexRow {
-  index_name: string;
-  kind: string;
-  options: unknown;
-}
-
-export function renderCreateIndex(keyspace: string, table: string, row: IndexRow): string {
-  const options = new Map(entriesOf(row.options) ?? []);
-  // Stored already in CQL form: `v`, `"Name"`, `keys(m)`, `entries(m)`, `full(f)`.
-  const target = String(options.get('target') ?? '');
-  const on = `${cqlIdentifier(row.index_name)} ON ${cqlIdentifier(keyspace)}.${cqlIdentifier(table)} (${target})`;
-  if (row.kind.toUpperCase() !== 'CUSTOM') return `CREATE INDEX ${on};`;
-  const className = options.get('class_name');
-  const rest = [...options.entries()].filter(([k]) => k !== 'target' && k !== 'class_name');
-  return (
-    `CREATE CUSTOM INDEX ${on}` +
-    (className === undefined ? '' : ` USING ${cqlLiteral(className)}`) +
-    (rest.length > 0 ? ` WITH OPTIONS = ${cqlLiteral(new Map(rest))}` : '') +
-    ';'
-  );
+    ` AND durable_writes = ${row.durable_writes === false ? 'false' : 'true'};`;
+  return [keyspace, ...sortTypesByDependency(types), ...functions, ...aggregates]
+    .map((o) => (typeof o === 'string' ? o : o.cql))
+    .join('\n\n');
 }
 
 const byPosition = (a: ColumnInfo, b: ColumnInfo) => a.position - b.position;
 
 /**
  * CREATE TABLE for `schema`, with the options of its system_schema.tables row
- * (every column but the name, id and flags), followed by its indexes.
+ * (every column but the name, id and flags), followed by its indexes and the
+ * materialized views built on it.
  */
 export function renderCreateTable(
   schema: TableSchema,
   options: Record<string, unknown>,
   indexes: IndexRow[] = [],
+  views: ViewInfo[] = [],
 ): string {
   const partition = schema.columns.filter((c) => c.kind === 'partition_key').sort(byPosition);
   const clustering = schema.columns.filter((c) => c.kind === 'clustering').sort(byPosition);
@@ -140,11 +101,7 @@ export function renderCreateTable(
       `CLUSTERING ORDER BY (${clustering.map((c) => `${cqlIdentifier(c.name)} ${c.clustering_order}`).join(', ')})`,
     );
   }
-  for (const name of Object.keys(options).sort()) {
-    const value = options[name];
-    if (NOT_OPTIONS.has(name) || value === null || value === undefined) continue;
-    withParts.push(`${name} = ${cqlLiteral(value, DOUBLE_OPTIONS.has(name))}`);
-  }
+  withParts.push(...optionClauses(options, NOT_OPTIONS));
 
   const name = `${cqlIdentifier(schema.keyspace)}.${cqlIdentifier(schema.table_name)}`;
   let cql = `CREATE TABLE ${name} (\n    ${defs.join(',\n    ')}\n)`;
@@ -154,7 +111,8 @@ export function renderCreateTable(
   const indexStatements = [...indexes]
     .sort((a, b) => (a.index_name < b.index_name ? -1 : a.index_name > b.index_name ? 1 : 0))
     .map((i) => renderCreateIndex(schema.keyspace, schema.table_name, i));
-  return [cql, ...indexStatements].join('\n\n');
+  const viewStatements = [...views].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((v) => v.cql);
+  return [cql, ...indexStatements, ...viewStatements].join('\n\n');
 }
 
 function notFound(message: string): Error {
@@ -163,7 +121,7 @@ function notFound(message: string): Error {
   return err;
 }
 
-/** CREATE KEYSPACE for `keyspace`; 404 when it doesn't exist. */
+/** CREATE KEYSPACE for `keyspace` and its types, functions and aggregates; 404 when it doesn't exist. */
 export async function describeKeyspace(client: CassandraClient, keyspace: string): Promise<string> {
   const result = await client.execute(
     'SELECT keyspace_name, durable_writes, replication FROM system_schema.keyspaces WHERE keyspace_name = ?',
@@ -172,10 +130,19 @@ export async function describeKeyspace(client: CassandraClient, keyspace: string
   );
   const row = result.rows[0];
   if (!row) throw notFound(`Keyspace ${keyspace} not found.`);
-  return renderCreateKeyspace(row as unknown as KeyspaceRow);
+  const [types, functions, aggregates] = await Promise.all([
+    getTypes(client, keyspace),
+    getFunctions(client, keyspace),
+    getAggregates(client, keyspace),
+  ]);
+  return renderCreateKeyspace(row as unknown as KeyspaceRow, { types, functions, aggregates });
 }
 
-/** CREATE TABLE (and CREATE INDEX) for `keyspace.table`; 404 when it doesn't exist. */
+/**
+ * CREATE TABLE (then its CREATE INDEX and CREATE MATERIALIZED VIEW statements)
+ * for `keyspace.table`, or CREATE MATERIALIZED VIEW when `table` is a view;
+ * 404 when it is neither.
+ */
 export async function describeTable(
   client: CassandraClient,
   keyspace: string,
@@ -187,18 +154,24 @@ export async function describeTable(
     { prepare: true },
   );
   const row = options.rows[0];
-  if (!row) throw notFound(`Table ${keyspace}.${table} not found.`);
-  const [schema, indexes] = await Promise.all([
+  if (!row) {
+    const view = await getView(client, keyspace, table);
+    if (view) return view.cql;
+    throw notFound(`Table ${keyspace}.${table} not found.`);
+  }
+  const [schema, indexes, views] = await Promise.all([
     getTableSchema(client, keyspace, table),
     client.execute(
       'SELECT index_name, kind, options FROM system_schema.indexes WHERE keyspace_name = ? AND table_name = ?',
       [keyspace, table],
       { prepare: true },
     ),
+    getViews(client, keyspace, table),
   ]);
   return renderCreateTable(
     schema,
     { ...(row as unknown as Record<string, unknown>) },
     indexes.rows as unknown as IndexRow[],
+    views,
   );
 }

@@ -18,6 +18,112 @@ export interface TableSchema {
   keyspace: string;
   table_name: string;
   columns: ColumnInfo[];
+  /**
+   * GET /api/schema/keyspaces/:ks/tables/:t only (empty lists when there are
+   * none): the table's secondary indexes and the materialized views built on it.
+   */
+  indexes?: IndexInfo[];
+  views?: ViewInfo[];
+}
+
+/**
+ * How an index is implemented: a legacy secondary index (`CREATE INDEX`), a
+ * storage-attached index (SAI, Cassandra 5), SASI, or another custom class.
+ */
+export type IndexImplementation = 'secondary' | 'sai' | 'sasi' | 'custom';
+
+/** What part of a collection column an index covers; null for a plain column. */
+export type IndexTargetType = 'keys' | 'values' | 'entries' | 'full';
+
+/** A row of system_schema.indexes. */
+export interface IndexInfo {
+  name: string;
+  /** The table it indexes. */
+  table: string;
+  /** As Cassandra stores it: `COMPOSITES`, `KEYS` or `CUSTOM`. */
+  kind: string;
+  implementation: IndexImplementation;
+  /** The indexed column as CQL, as Cassandra stores it: `v`, `"Name"`, `keys(m)`, `values(l)`, `entries(m)`, `full(f)`. */
+  target: string;
+  /** The indexed column's name (unquoted). */
+  column: string;
+  targetType: IndexTargetType | null;
+  /** Class of a custom index (`CREATE CUSTOM INDEX ... USING`), e.g. `org.apache.cassandra.index.sai.StorageAttachedIndex`. */
+  className: string | null;
+  /** The other options (`WITH OPTIONS`), without `target` and `class_name`. */
+  options: Record<string, string>;
+  /** The CREATE INDEX statement. */
+  cql: string;
+}
+
+/** A materialized view (a row of system_schema.views). */
+export interface ViewInfo {
+  keyspace: string;
+  name: string;
+  baseTable: string;
+  /** As Cassandra stores it, e.g. `c IS NOT NULL AND k IS NOT NULL`. */
+  whereClause: string;
+  /** `SELECT *`: the view has every column of the base table. */
+  includeAllColumns: boolean;
+  /** The view's own columns and primary key, ordered like TableSchema's. */
+  columns: ColumnInfo[];
+  /** The CREATE MATERIALIZED VIEW statement. */
+  cql: string;
+}
+
+/** A user-defined type (a row of system_schema.types). */
+export interface UserTypeInfo {
+  keyspace: string;
+  name: string;
+  /** In declaration order; `type` is the CQL type and may name other UDTs, e.g. `frozen<address>`. */
+  fields: { name: string; type: string }[];
+  /** The CREATE TYPE statement. */
+  cql: string;
+}
+
+/** A user-defined function (a row of system_schema.functions). */
+export interface FunctionInfo {
+  keyspace: string;
+  name: string;
+  /** `name(type, ...)`: functions can be overloaded, so this is what tells them apart. */
+  signature: string;
+  arguments: { name: string; type: string }[];
+  returnType: string;
+  /** E.g. `java`, `javascript`. */
+  language: string;
+  body: string;
+  /** CALLED ON NULL INPUT (true) or RETURNS NULL ON NULL INPUT (false). */
+  calledOnNullInput: boolean;
+  /** The CREATE FUNCTION statement. */
+  cql: string;
+}
+
+/** A user-defined aggregate (a row of system_schema.aggregates). */
+export interface AggregateInfo {
+  keyspace: string;
+  name: string;
+  /** `name(type, ...)`, as for functions. */
+  signature: string;
+  argumentTypes: string[];
+  returnType: string;
+  /** SFUNC: called with the state and each row's values. */
+  stateFunction: string;
+  /** STYPE */
+  stateType: string;
+  /** FINALFUNC, if any: turns the last state into the result. */
+  finalFunction: string | null;
+  /** INITCOND, as a CQL literal (e.g. `(0, 0)`), if any. */
+  initialCondition: string | null;
+  /** The CREATE AGGREGATE statement. */
+  cql: string;
+}
+
+/** GET /api/schema/keyspaces/:ks/objects: everything in the keyspace but its tables, each list sorted by name. */
+export interface KeyspaceObjects {
+  views: ViewInfo[];
+  types: UserTypeInfo[];
+  functions: FunctionInfo[];
+  aggregates: AggregateInfo[];
 }
 
 export interface KeyspaceList {
@@ -28,7 +134,11 @@ export interface TableList {
   tables: string[];
 }
 
-/** GET /api/schema/keyspaces/:ks/cql and /keyspaces/:ks/tables/:t/cql: `;`-terminated CQL, like cqlsh DESCRIBE. */
+/**
+ * GET /api/schema/keyspaces/:ks/cql and /keyspaces/:ks/tables/:t/cql: `;`-terminated CQL, like cqlsh DESCRIBE.
+ * A keyspace: CREATE KEYSPACE, then its types, functions and aggregates. A table: CREATE TABLE, then its
+ * indexes and the views built on it. A view: CREATE MATERIALIZED VIEW.
+ */
 export interface SchemaCql {
   cql: string;
 }

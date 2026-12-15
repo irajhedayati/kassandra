@@ -7,15 +7,17 @@
  *   POST /keyspaces                         → CREATE KEYSPACE; ApiOk<{ keyspace }>
  *   GET /keyspaces/:ks/tables               → ApiOk<TableList>
  *   POST /keyspaces/:ks/tables              → CREATE TABLE; ApiOk<{ table }>
- *   GET /keyspaces/:ks/tables/:t            → ApiOk<TableSchema>
+ *   GET /keyspaces/:ks/tables/:t            → ApiOk<TableSchema>, with the table's indexes and views
+ *   GET /keyspaces/:ks/objects              → ApiOk<KeyspaceObjects>: views, types, functions, aggregates
  *   GET /keyspaces/:ks/cql                  → ApiOk<SchemaCql>, the CREATE KEYSPACE statement
  *   GET /keyspaces/:ks/tables/:t/cql        → ApiOk<SchemaCql>, CREATE TABLE plus its CREATE INDEX statements
  *
- * The cql routes answer 404 when the keyspace or table doesn't exist.
+ * The cql routes and /objects answer 404 when the keyspace or table doesn't
+ * exist. `/tables/:t/cql` also takes a materialized view (CREATE MATERIALIZED VIEW).
  *
  * The POST routes are refused (403) while the connected profile is read-only.
  *
- * Owns: src/cassandra/schema.ts, src/cassandra/describe.ts.
+ * Owns: src/cassandra/schema.ts, src/cassandra/describe.ts, src/cassandra/schemaObjects.ts.
  */
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { CqlBuildError, buildCreateTableCql } from '@kassandra/shared';
@@ -24,16 +26,19 @@ import type {
   CreateKeyspaceRequest,
   CreateTableRequest,
   KeyspaceList,
+  KeyspaceObjects,
   SchemaCql,
   TableList,
   TableSchema,
 } from '@kassandra/shared';
 import { buildCreateKeyspaceCql } from '../cassandra/keyspace.js';
 import { describeKeyspace, describeTable } from '../cassandra/describe.js';
+import { getKeyspaceObjects, getTableIndexes, getViews } from '../cassandra/schemaObjects.js';
 import { requireSession, requireWritableSession } from '../cassandra/state.js';
 import {
   getKeyspaces,
   getTables,
+  keyspaceExists,
   getTableSchema,
 } from '../cassandra/schema.js';
 
@@ -127,8 +132,28 @@ schemaRouter.get(
       const ctx = requireSession();
       const keyspace = requireStringParam(req, 'keyspace');
       const table = requireStringParam(req, 'table');
-      const schema = await getTableSchema(ctx.client, keyspace, table);
-      res.json({ ok: true, data: schema });
+      const [schema, indexes, views] = await Promise.all([
+        getTableSchema(ctx.client, keyspace, table),
+        getTableIndexes(ctx.client, keyspace, table),
+        getViews(ctx.client, keyspace, table),
+      ]);
+      res.json({ ok: true, data: { ...schema, indexes, views } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schemaRouter.get(
+  '/keyspaces/:keyspace/objects',
+  async (req: Request, res: Response<ApiOk<KeyspaceObjects>>, next: NextFunction) => {
+    try {
+      const ctx = requireSession();
+      const keyspace = requireStringParam(req, 'keyspace');
+      if (!(await keyspaceExists(ctx.client, keyspace))) {
+        throw Object.assign(new Error(`Keyspace ${keyspace} not found.`), { status: 404 });
+      }
+      res.json({ ok: true, data: await getKeyspaceObjects(ctx.client, keyspace) });
     } catch (err) {
       next(err);
     }

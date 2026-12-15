@@ -73,9 +73,16 @@ legacy/  ; original Python/Streamlit app (reference only)
   written asynchronously, so `readTrace()` checks the `system_traces.sessions` row when the driver gives up: none is a
   404 (unknown or expired ID), one without a `duration` gets one more try and then `{ ready: false }`.
 - `cassandra/schema.ts`; `system_schema` introspection (keyspaces, tables, columns).
-- `cassandra/describe.ts`; `CREATE KEYSPACE` / `CREATE TABLE` (plus `CREATE INDEX`) rebuilt from `system_schema`, laid
-  out like `cqlsh DESCRIBE` (identifiers quoted only when needed, every `system_schema.tables` column but `id`/`flags`
-  as an option); served by `GET /api/schema/keyspaces/:ks/cql` and `.../tables/:t/cql`.
+- `cassandra/schemaObjects.ts`; the other schema objects: materialized views, user-defined types, indexes, functions
+  and aggregates (`system_schema.views`, `.types`, `.indexes`, `.functions`, `.aggregates`), as the shared `ViewInfo`,
+  `UserTypeInfo`, `IndexInfo`, `FunctionInfo` and `AggregateInfo`, each with its CREATE statement as `cql`.
+  `GET /api/schema/keyspaces/:ks/objects` returns a keyspace's views, types, functions and aggregates; the table
+  schema route adds the table's `indexes` and `views`. `sortTypesByDependency()` puts each type after those it uses.
+- `cassandra/describe.ts`; `CREATE KEYSPACE` / `CREATE TABLE` rebuilt from `system_schema`, laid out like
+  `cqlsh DESCRIBE` (identifiers quoted only when needed, every `system_schema.tables` column but `id`/`flags` as an
+  option; the text helpers are in `cqlText.ts`); served by `GET /api/schema/keyspaces/:ks/cql` (followed by the
+  keyspace's types, functions and aggregates) and `.../tables/:t/cql` (followed by its indexes and views; a view's
+  name gives its `CREATE MATERIALIZED VIEW`).
 - `cassandra/repository.ts`; row CRUD using prepared statements; paging-state is base64-encoded for the wire.
   `readRows` with `withTtlWritetime` also selects `TTL`/`WRITETIME` of the columns `supportsTtlWritetime()` (shared)
   accepts and returns them as `QueryResult.meta`, one entry per row, beside the rows rather than in them.

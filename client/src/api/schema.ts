@@ -2,6 +2,7 @@ import type {
   CreateKeyspaceRequest,
   CreateTableRequest,
   KeyspaceList,
+  KeyspaceObjects,
   SchemaCql,
   TableList,
   TableSchema,
@@ -23,6 +24,7 @@ export function listTables(keyspace: string): Promise<TableList> {
   );
 }
 
+/** The table's (or view's) columns, plus its indexes and the views built on it. */
 export function getSchema(keyspace: string, table: string): Promise<TableSchema> {
   return apiGet<TableSchema>(
     `/api/schema/keyspaces/${encodeURIComponent(keyspace)}/tables/${encodeURIComponent(table)}`,
@@ -41,12 +43,20 @@ export function createTable(req: CreateTableRequest): Promise<{ table: string }>
   );
 }
 
-/** The keyspace's CREATE KEYSPACE statement. */
+/** The keyspace's views, user-defined types, functions and aggregates (each with its CREATE statement). */
+export function getKeyspaceObjects(keyspace: string): Promise<KeyspaceObjects> {
+  return apiGet<KeyspaceObjects>(`/api/schema/keyspaces/${encodeURIComponent(keyspace)}/objects`);
+}
+
+/** The keyspace's CREATE KEYSPACE statement, then its CREATE TYPE, FUNCTION and AGGREGATE statements. */
 export function getKeyspaceCql(keyspace: string): Promise<SchemaCql> {
   return apiGet<SchemaCql>(`/api/schema/keyspaces/${encodeURIComponent(keyspace)}/cql`);
 }
 
-/** The table's CREATE TABLE statement, followed by its CREATE INDEX statements. */
+/**
+ * The table's CREATE TABLE statement, followed by its CREATE INDEX and CREATE
+ * MATERIALIZED VIEW statements; for a view, its CREATE MATERIALIZED VIEW.
+ */
 export function getTableCql(keyspace: string, table: string): Promise<SchemaCql> {
   return apiGet<SchemaCql>(
     `/api/schema/keyspaces/${encodeURIComponent(keyspace)}/tables/${encodeURIComponent(table)}/cql`,
