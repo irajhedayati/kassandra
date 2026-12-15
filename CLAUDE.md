@@ -125,7 +125,11 @@ legacy/  ; original Python/Streamlit app (reference only)
 
 - `App.tsx`; sidebar + tabbed main panel. Reads connection status and selection from global stores.
 - `state/connection.ts`; TanStack Query hook for `/api/profiles/status`.
-- `state/selection.ts`; Zustand store for the active keyspace + table.
+- `state/selection.ts`; Zustand store for the active keyspace + table (a table or a materialized view).
+- `state/tables.ts`; `useTableSchema()` (the `['schema', ks, t]` query the grid, forms and Table Info share) and
+  `useViewDefinition()`: non-null for a materialized view, which gets no Insert tab, Edit or Delete (the data write
+  routes answer 400 for a view) and shows its base table and `WHERE` clause in Table Info. The sidebar's table
+  selector lists the views under a **Views** heading (`GET .../tables` returns `{ tables, views }`).
 - `state/cqlConsistency.ts`; the CQL editor's consistency / serial consistency override (sessionStorage, per tab; reset
   when the tab connects to another profile). `CqlEditor` gets the profile's level from `ConnectionStatus.consistency`.
 - `state/appearance.ts`; Light/Dark/System (localStorage; toggles the `dark` class on `<html>`; also picks the Monaco

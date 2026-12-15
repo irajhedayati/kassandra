@@ -3,6 +3,7 @@ import { useConnectionStatus } from './state/connection.js';
 import { useSelection } from './state/selection.js';
 import { useFavoriteKeyspaces } from './state/favorites.js';
 import { useSetup } from './state/setup.js';
+import { useViewDefinition } from './state/tables.js';
 import { ConnectionPanel } from './components/Sidebar/ConnectionPanel.js';
 import { SchemaNavigator } from './components/Sidebar/SchemaNavigator.js';
 import { SidebarFooter } from './components/Sidebar/SidebarFooter.js';
@@ -18,12 +19,13 @@ type Tab = 'data' | 'insert' | 'info';
 export function App() {
   const { data: status } = useConnectionStatus();
   const connected = !!status?.connected;
-  // Read-only profiles have no Insert Record tab (the server refuses inserts too).
-  const readOnly = !!status?.readOnly;
   const { keyspace, table } = useSelection();
+  // Read-only profiles and materialized views have no Insert Record tab (the server refuses inserts too).
+  const view = useViewDefinition(connected ? keyspace : null, table);
+  const canInsert = !status?.readOnly && view === null;
   const { isFavorite, toggleFavorite } = useFavoriteKeyspaces(status?.profileName);
   const [selectedTab, setTab] = useState<Tab>('data');
-  const tab: Tab = readOnly && selectedTab === 'insert' ? 'data' : selectedTab;
+  const tab: Tab = !canInsert && selectedTab === 'insert' ? 'data' : selectedTab;
   const setup = useSetup();
   const [showConfig, setShowConfig] = useState(false);
 
@@ -93,6 +95,14 @@ export function App() {
                   <>
                     <span className="px-2 text-slate-300">/</span>
                     <span className="font-medium text-slate-800">{table}</span>
+                    {view && (
+                      <span
+                        title={`Materialized view of ${view.baseTable}`}
+                        className="ml-2 rounded border border-slate-300 px-1.5 py-0.5 text-xs text-slate-500"
+                      >
+                        view
+                      </span>
+                    )}
                   </>
                 ) : null}
               </>
@@ -124,7 +134,7 @@ export function App() {
                   <TabButton active={tab === 'data'} onClick={() => setTab('data')}>
                     Data Browser
                   </TabButton>
-                  {!readOnly && (
+                  {canInsert && (
                     <TabButton active={tab === 'insert'} onClick={() => setTab('insert')}>
                       Insert Record
                     </TabButton>

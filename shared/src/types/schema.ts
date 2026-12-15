@@ -24,6 +24,8 @@ export interface TableSchema {
    */
   indexes?: IndexInfo[];
   views?: ViewInfo[];
+  /** Set when `table_name` is a materialized view (read-only: Cassandra writes it from its base table). */
+  view?: ViewInfo;
 }
 
 /**
@@ -130,8 +132,10 @@ export interface KeyspaceList {
   keyspaces: string[];
 }
 
+/** GET /api/schema/keyspaces/:ks/tables: the keyspace's tables and materialized views, each sorted by name. */
 export interface TableList {
   tables: string[];
+  views: string[];
 }
 
 /**

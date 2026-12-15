@@ -1,5 +1,6 @@
 /**
- * Sidebar schema navigator: keyspace dropdown, table dropdown, refresh button.
+ * Sidebar schema navigator: keyspace dropdown, table dropdown (the keyspace's
+ * tables, and its materialized views under a Views heading), refresh button.
  * Updates the global useSelection store.
  *
  * Owned by the schema lane.
@@ -81,6 +82,16 @@ export function SchemaNavigator() {
     ...keyspaces.filter((k) => !favorites.includes(k)),
   ];
   const tables = tablesQuery.data?.tables ?? [];
+  const views = tablesQuery.data?.views ?? [];
+  // Headings only when there is a view to tell apart from the tables.
+  const tableGroups =
+    views.length > 0
+      ? [
+          { label: 'Tables', options: tables },
+          { label: 'Views', options: views },
+        ]
+      : undefined;
+  const nothingToSelect = tables.length === 0 && views.length === 0;
 
   return (
     <div className="space-y-3">
@@ -154,16 +165,19 @@ export function SchemaNavigator() {
               ref={tableSelectRef}
               value={table}
               options={tables}
+              groups={tableGroups}
               onChange={setTable}
-              disabled={!keyspace || tablesQuery.isLoading || tables.length === 0}
+              disabled={!keyspace || tablesQuery.isLoading || nothingToSelect}
               placeholder={
                 !keyspace
                   ? 'Select keyspace first'
                   : tablesQuery.isLoading
                     ? 'Loading…'
-                    : tables.length === 0
+                    : nothingToSelect
                       ? 'No tables'
-                      : 'Select table'
+                      : views.length > 0
+                        ? 'Select table or view'
+                        : 'Select table'
               }
             />
           </div>

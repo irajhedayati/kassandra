@@ -6,8 +6,9 @@
  *   - Delete → opens ConfirmDelete; on confirm, calls deleteRow, invalidates
  *              the data query, and closes the panel.
  *
- * With a read-only connection profile there is no Edit or Delete (the server
- * refuses them too), only the view.
+ * With a read-only connection profile, or for a materialized view (which
+ * Cassandra writes from its base table), there is no Edit or Delete (the
+ * server refuses them too), only the view and a note saying why.
  *
  * With the grid's TTL / write time toggle on (`cellMeta` given), the view also
  * lists the write time and remaining TTL of every column.
@@ -47,7 +48,10 @@ export function RowDetail(props: Props) {
   const [confirming, setConfirming] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const readOnly = !!useConnectionStatus().data?.readOnly;
+  const profileReadOnly = !!useConnectionStatus().data?.readOnly;
+  // The grid's schema of a materialized view carries its definition.
+  const view = schema.view ?? null;
+  const readOnly = profileReadOnly || view !== null;
 
   useEffect(() => {
     if (open) {
@@ -147,7 +151,9 @@ export function RowDetail(props: Props) {
 
         {mode === 'view' && readOnly && (
           <footer className="border-t border-slate-200 px-6 py-3 text-sm text-slate-500">
-            This connection profile is read-only, so rows can't be edited or deleted.
+            {view
+              ? `${table} is a materialized view, which Cassandra keeps in sync with its base table ${view.baseTable}: edit or delete the row there.`
+              : "This connection profile is read-only, so rows can't be edited or deleted."}
           </footer>
         )}
         {mode === 'view' && !readOnly && (

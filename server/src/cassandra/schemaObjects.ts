@@ -340,16 +340,50 @@ async function viewsFrom(client: CassandraClient, rows: ViewRow[]): Promise<View
   return views.sort((a, b) => byCodePoint(a.name, b.name));
 }
 
+const viewRows = async (client: CassandraClient, keyspace: string): Promise<ViewRow[]> =>
+  (await select(client, 'SELECT * FROM system_schema.views WHERE keyspace_name = ?', [keyspace])) as unknown as ViewRow[];
+
 /** The materialized views of `keyspace` (only those built on `baseTable`, when given), by name. */
 export async function getViews(client: CassandraClient, keyspace: string, baseTable?: string): Promise<ViewInfo[]> {
   // base_table_name is not part of the key, so the views of one table are picked here.
-  const rows = (await select(client, 'SELECT * FROM system_schema.views WHERE keyspace_name = ?', [
-    keyspace,
-  ])) as unknown as ViewRow[];
+  const rows = await viewRows(client, keyspace);
   return viewsFrom(
     client,
     baseTable === undefined ? rows : rows.filter((row) => row.base_table_name === baseTable),
   );
+}
+
+/**
+ * For the table schema route, from one read of the keyspace's views: those
+ * built on `name`, and the view called `name` itself (null for a table).
+ */
+export async function getViewsOf(
+  client: CassandraClient,
+  keyspace: string,
+  name: string,
+): Promise<{ views: ViewInfo[]; view: ViewInfo | null }> {
+  const rows = await viewRows(client, keyspace);
+  const [views, self] = await Promise.all([
+    viewsFrom(client, rows.filter((row) => row.base_table_name === name)),
+    viewsFrom(client, rows.filter((row) => row.view_name === name)),
+  ]);
+  return { views, view: self[0] ?? null };
+}
+
+/** The names of the materialized views of `keyspace`, by name. */
+export async function getViewNames(client: CassandraClient, keyspace: string): Promise<string[]> {
+  const rows = await select(client, 'SELECT view_name FROM system_schema.views WHERE keyspace_name = ?', [keyspace]);
+  return rows.map((row) => text(row['view_name'])).sort(byCodePoint);
+}
+
+/** The base table of the materialized view `keyspace.name`, or null when `name` is not a view. */
+export async function getViewBaseTable(client: CassandraClient, keyspace: string, name: string): Promise<string | null> {
+  const rows = await select(
+    client,
+    'SELECT base_table_name FROM system_schema.views WHERE keyspace_name = ? AND view_name = ?',
+    [keyspace, name],
+  );
+  return rows[0] ? text(rows[0]['base_table_name']) : null;
 }
 
 /** The materialized view `keyspace.name`, or null when there is none. */

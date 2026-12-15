@@ -74,6 +74,69 @@ describe('App', () => {
     await waitFor(() => expect(insertTab()).toBeInTheDocument());
   });
 
+  describe('with a materialized view selected', () => {
+    const viewSchema: TableSchema = {
+      keyspace: 'ks',
+      table_name: 't_by_v',
+      columns: [
+        { name: 'v', cql_type: 'text', kind: 'partition_key', position: 0, clustering_order: 'ASC' },
+        { name: 'k', cql_type: 'int', kind: 'clustering', position: 0, clustering_order: 'ASC' },
+      ],
+      indexes: [],
+      views: [],
+      view: {
+        keyspace: 'ks',
+        name: 't_by_v',
+        baseTable: 't',
+        whereClause: 'v IS NOT NULL AND k IS NOT NULL',
+        includeAllColumns: true,
+        columns: [],
+        cql: '',
+      },
+    };
+    const renderView = () => {
+      const api = mockApi({
+        ...appRoutes(false),
+        'GET /api/schema/keyspaces/ks/tables': ok({ tables: ['t'], views: ['t_by_v'] }),
+        'GET /api/schema/keyspaces/ks/tables/t_by_v': ok(viewSchema),
+        'GET /api/metadata/ks/t_by_v': ok({}),
+        'POST /api/data/ks/t_by_v/rows': queryResult({
+          success: true,
+          rows: [{ v: 'a', k: 1 }],
+          pagingState: null,
+          hasMorePages: false,
+        }),
+      });
+      useSelection.setState({ keyspace: 'ks', table: 't_by_v' });
+      return { api, ...renderWithProviders(<App />) };
+    };
+
+    it('browses it, with no Insert Record tab, marked as a view', async () => {
+      const { api, queryClient } = renderView();
+      await waitForQuery(queryClient, ['schema', 'ks', 't_by_v']);
+
+      expect(insertTab()).not.toBeInTheDocument();
+      expect(screen.getByTitle('Materialized view of t')).toHaveTextContent('view');
+      await waitFor(() => expect(api.calls('POST /api/data/ks/t_by_v/rows')).toHaveLength(1));
+    });
+
+    it('shows the base table and WHERE clause in Table Info, and the link opens the base table', async () => {
+      const { queryClient, user } = renderView();
+      await waitForQuery(queryClient, ['schema', 'ks', 't_by_v']);
+      await user.click(screen.getByRole('button', { name: 'Table Info' }));
+
+      const definition = await screen.findByRole('region', { name: 'View definition' });
+      expect(screen.getByRole('heading', { name: 'View Schema' })).toBeInTheDocument();
+      expect(definition).toHaveTextContent('Materialized view of t, with all its columns.');
+      expect(definition).toHaveTextContent('v IS NOT NULL AND k IS NOT NULL');
+
+      await user.click(screen.getByRole('button', { name: 't' }));
+      expect(useSelection.getState()).toMatchObject({ keyspace: 'ks', table: 't' });
+      expect(await screen.findByRole('heading', { name: 'Table Schema' })).toBeInTheDocument();
+      expect(insertTab()).toBeInTheDocument();
+    });
+  });
+
   it('renders the CQL editor with the Monaco stand-in', async () => {
     const { queryClient, user } = renderApp(false);
     await waitForQuery(queryClient, ['connection', 'status']);
