@@ -1,6 +1,7 @@
 /**
  * The "⋯" menu that holds the CQL editor toolbar's items when it is too
- * narrow to show them inline. Buttons become menu items; selectors become
+ * narrow to show them inline. Buttons become menu items; switches become
+ * checkbox items (a check when on, blank when off); selectors become
  * submenus whose options are radio items.
  *
  * The menu and its submenus are rendered in a portal with fixed positioning,
@@ -22,6 +23,14 @@ export type ToolbarMenuItem =
       label: string;
       onSelect: () => void;
       disabled?: boolean;
+      title?: string;
+      className?: string;
+    }
+  | {
+      kind: 'toggle';
+      label: string;
+      checked: boolean;
+      onChange: (checked: boolean) => void;
       title?: string;
       className?: string;
     }
@@ -194,7 +203,28 @@ export function ToolbarMenu({ items, label = 'More actions', className = '' }: {
           <>
             <div ref={menuRef} role="menu" aria-label={label} style={hiddenUntil(menuPos)} className={MENU_CLASS}>
               {items.map((item) =>
-                item.kind === 'action' ? (
+                item.kind === 'toggle' ? (
+                  <button
+                    key={item.label}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={item.checked}
+                    title={item.title}
+                    onMouseEnter={() => setSubmenu(null)}
+                    onClick={() => {
+                      close(true);
+                      item.onChange(!item.checked);
+                    }}
+                    className={`${ITEM_CLASS} ${item.className ?? ''}`}
+                  >
+                    <span>
+                      <span aria-hidden="true" className="inline-block w-4 text-blue-600">
+                        {item.checked ? '✓' : ''}
+                      </span>
+                      {item.label}
+                    </span>
+                  </button>
+                ) : item.kind === 'action' ? (
                   <button
                     key={item.label}
                     type="button"
