@@ -63,16 +63,6 @@ export async function getKeyspaces(client: CassandraClient): Promise<string[]> {
   return names;
 }
 
-/** Whether `keyspace` exists (system keyspaces included). */
-export async function keyspaceExists(client: CassandraClient, keyspace: string): Promise<boolean> {
-  const result = await client.execute(
-    'SELECT keyspace_name FROM system_schema.keyspaces WHERE keyspace_name = ?',
-    [keyspace],
-    { prepare: true },
-  );
-  return result.rows.length > 0;
-}
-
 export async function getTables(
   client: CassandraClient,
   keyspace: string,

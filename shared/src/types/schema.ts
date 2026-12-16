@@ -79,6 +79,11 @@ export interface UserTypeInfo {
   name: string;
   /** In declaration order; `type` is the CQL type and may name other UDTs, e.g. `frozen<address>`. */
   fields: { name: string; type: string }[];
+  /**
+   * GET .../objects only (empty elsewhere): the tables with a column of this
+   * type, directly or through another type, by name.
+   */
+  usedBy: string[];
   /** The CREATE TYPE statement. */
   cql: string;
 }
@@ -120,8 +125,14 @@ export interface AggregateInfo {
   cql: string;
 }
 
-/** GET /api/schema/keyspaces/:ks/objects: everything in the keyspace but its tables, each list sorted by name. */
+/**
+ * GET /api/schema/keyspaces/:ks/objects: the keyspace's replication settings
+ * and everything in it but its tables, each list sorted by name.
+ */
 export interface KeyspaceObjects {
+  /** The replication map, e.g. `{ class: 'org.apache.cassandra.locator.NetworkTopologyStrategy', dc1: '3' }`. */
+  replication: Record<string, string>;
+  durableWrites: boolean;
   views: ViewInfo[];
   types: UserTypeInfo[];
   functions: FunctionInfo[];

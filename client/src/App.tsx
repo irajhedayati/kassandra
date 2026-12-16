@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faCircleInfo } from '@fortawesome/free-solid-svg-icons';
 import { useConnectionStatus } from './state/connection.js';
 import { useSelection } from './state/selection.js';
 import { useFavoriteKeyspaces } from './state/favorites.js';
@@ -12,6 +14,7 @@ import { DataGrid } from './components/DataGrid/DataGrid.js';
 import { InsertForm } from './components/Forms/InsertForm.js';
 import { TableInfo } from './components/TableInfo/TableInfo.js';
 import { CqlEditor } from './components/CqlEditor/CqlEditor.js';
+import { KeyspacePanel } from './components/KeyspaceInfo/KeyspacePanel.js';
 import { ShortcutsDialog } from './components/Dialogs/ShortcutsDialog.js';
 
 type Tab = 'data' | 'insert' | 'info';
@@ -28,6 +31,12 @@ export function App() {
   const tab: Tab = !canInsert && selectedTab === 'insert' ? 'data' : selectedTab;
   const setup = useSetup();
   const [showConfig, setShowConfig] = useState(false);
+  // The keyspace panel replaces the table until the selection changes (or it is closed).
+  const [panelFor, setPanelFor] = useState<{ keyspace: string; table: string | null } | null>(null);
+  const showKeyspacePanel =
+    connected && !!keyspace && panelFor?.keyspace === keyspace && panelFor.table === table;
+  const toggleKeyspacePanel = () =>
+    setPanelFor(showKeyspacePanel || !keyspace ? null : { keyspace, table });
 
   // Wait for the first-run answer so nothing reads the configuration before it is set up.
   if (setup.isLoading) return null;
@@ -89,6 +98,18 @@ export function App() {
                       {isFavorite(keyspace) ? '★' : '☆'}
                     </button>
                     <span className="text-slate-700">{keyspace}</span>
+                    <button
+                      type="button"
+                      onClick={toggleKeyspacePanel}
+                      aria-label="Keyspace info"
+                      aria-pressed={showKeyspacePanel}
+                      title="Replication, types, functions and aggregates of this keyspace"
+                      className={`ml-1.5 align-middle ${
+                        showKeyspacePanel ? 'text-blue-600' : 'text-slate-300 hover:text-blue-600'
+                      }`}
+                    >
+                      <FontAwesomeIcon icon={faCircleInfo} />
+                    </button>
                   </>
                 ) : null}
                 {table ? (
@@ -123,6 +144,8 @@ export function App() {
             <div className="card p-6 text-slate-600">
               Connect to a Cassandra cluster from the sidebar to get started.
             </div>
+          ) : showKeyspacePanel && keyspace ? (
+            <KeyspacePanel keyspace={keyspace} onClose={() => setPanelFor(null)} />
           ) : !keyspace || !table ? (
             <div className="card p-6 text-slate-600">
               Select a keyspace and table from the sidebar.

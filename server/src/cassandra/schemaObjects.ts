@@ -187,6 +187,7 @@ export function toUserTypeInfo(row: TypeRow): UserTypeInfo {
     keyspace: row.keyspace_name,
     name: row.type_name,
     fields,
+    usedBy: [],
     cql: `CREATE TYPE ${qualifiedName(row.keyspace_name, row.type_name)} (\n    ${defs.join(',\n    ')}\n);`,
   };
 }
@@ -194,6 +195,36 @@ export function toUserTypeInfo(row: TypeRow): UserTypeInfo {
 /** Names a CQL type refers to: `frozen<map<text, "Money">>` → frozen, map, text, Money. */
 function namesIn(cqlType: string): string[] {
   return (cqlType.match(/"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*/g) ?? []).map(unquoteIdentifier);
+}
+
+/**
+ * For each type, the tables using it: with a column whose CQL type names it,
+ * or names a type that uses it (at any depth). `columns` are the keyspace's
+ * system_schema.columns rows; views are left out (they repeat their base
+ * table's columns), and so are names that are not one of `types`.
+ */
+export function typeUsage(types: UserTypeInfo[], columns: { table: string; type: string }[]): Map<string, string[]> {
+  const names = new Set(types.map((t) => t.name));
+  // The types each type uses, then everything reachable from them.
+  const uses = new Map(
+    types.map((t) => [t.name, new Set(t.fields.flatMap((f) => namesIn(f.type)).filter((n) => names.has(n) && n !== t.name))]),
+  );
+  const reachable = (start: Set<string>): Set<string> => {
+    const seen = new Set<string>();
+    const stack = [...start];
+    while (stack.length > 0) {
+      const name = stack.pop()!;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      stack.push(...(uses.get(name) ?? []));
+    }
+    return seen;
+  };
+  const usage = new Map(types.map((t) => [t.name, new Set<string>()]));
+  for (const { table, type } of columns) {
+    for (const name of reachable(new Set(namesIn(type).filter((n) => names.has(n))))) usage.get(name)!.add(table);
+  }
+  return new Map([...usage].map(([name, tables]) => [name, [...tables].sort(byCodePoint)]));
 }
 
 /**
@@ -425,13 +456,40 @@ export async function getAggregates(client: CassandraClient, keyspace: string): 
   return (rows as unknown as AggregateRow[]).map(toAggregateInfo).sort(bySignature);
 }
 
-/** Everything in `keyspace` but its tables: empty lists when it has none of them. */
-export async function getKeyspaceObjects(client: CassandraClient, keyspace: string): Promise<KeyspaceObjects> {
-  const [views, types, functions, aggregates] = await Promise.all([
+/**
+ * The replication settings of `keyspace` and everything in it but its
+ * tables (empty lists when it has none of them), each type with the tables
+ * that use it; null when the keyspace doesn't exist.
+ */
+export async function getKeyspaceObjects(client: CassandraClient, keyspace: string): Promise<KeyspaceObjects | null> {
+  const [keyspaceRow] = await select(
+    client,
+    'SELECT replication, durable_writes FROM system_schema.keyspaces WHERE keyspace_name = ?',
+    [keyspace],
+  );
+  if (!keyspaceRow) return null;
+  const [views, types, functions, aggregates, columns, tables] = await Promise.all([
     getViews(client, keyspace),
     getTypes(client, keyspace),
     getFunctions(client, keyspace),
     getAggregates(client, keyspace),
+    select(client, 'SELECT table_name, type FROM system_schema.columns WHERE keyspace_name = ?', [keyspace]),
+    select(client, 'SELECT table_name FROM system_schema.tables WHERE keyspace_name = ?', [keyspace]),
   ]);
-  return { views, types, functions, aggregates };
+  // system_schema.columns also has the views' columns; count the tables only.
+  const tableNames = new Set(tables.map((t) => text(t['table_name'])));
+  const usage = typeUsage(
+    types,
+    columns
+      .map((c) => ({ table: text(c['table_name']), type: text(c['type']) }))
+      .filter((c) => tableNames.has(c.table)),
+  );
+  return {
+    replication: Object.fromEntries((entriesOf(keyspaceRow['replication']) ?? []).map(([k, v]) => [k, text(v)])),
+    durableWrites: keyspaceRow['durable_writes'] !== false,
+    views,
+    types: types.map((t) => ({ ...t, usedBy: usage.get(t.name) ?? [] })),
+    functions,
+    aggregates,
+  };
 }
