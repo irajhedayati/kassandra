@@ -11,6 +11,9 @@ import type { CreateTableRequest } from './types/schema.js';
 export class CqlBuildError extends Error {}
 
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
+
+/** Whether `name` is acceptable for a new keyspace, table or column: a letter, then letters, digits and underscores, at most 48. */
+export const isValidNewName = (name: string): boolean => IDENTIFIER.test(name);
 const SCALAR_TYPES = new Set([
   'ascii', 'bigint', 'blob', 'boolean', 'counter', 'date', 'decimal', 'double',
   'duration', 'float', 'inet', 'int', 'smallint', 'text', 'time', 'timestamp',
@@ -18,7 +21,7 @@ const SCALAR_TYPES = new Set([
 ]);
 
 export const quoteIdent = (s: string): string => `"${s.replace(/"/g, '""')}"`;
-const quoteString = (s: string): string => `'${s.replace(/'/g, "''")}'`;
+export const quoteString = (s: string): string => `'${s.replace(/'/g, "''")}'`;
 
 /** Split on top-level commas (ignoring those inside <...>). */
 function splitTypeArgs(s: string): string[] {
@@ -53,14 +56,31 @@ export function normalizeCqlType(type: string): string {
   return `${kind}<${args.join(', ')}>`;
 }
 
-const isCollection = (t: string): boolean => /^(list|set|map)</.test(t);
+/** A non-frozen collection type (`list<...>`, `set<...>`, `map<...>`), as `normalizeCqlType` returns it. */
+export const isCollection = (t: string): boolean => /^(list|set|map)</.test(t);
 
-function nonNegativeInt(value: number | undefined, label: string): number | undefined {
+export function nonNegativeInt(value: number | undefined, label: string): number | undefined {
   if (value === undefined) return undefined;
   if (!Number.isInteger(value) || value < 0) {
     throw new CqlBuildError(`${label} must be a whole number of 0 or more`);
   }
   return value;
+}
+
+/** `compaction = {'class': '...'}`. */
+export function compactionOption(strategy: CreateTableRequest['compaction']): string {
+  const known = ['SizeTieredCompactionStrategy', 'LeveledCompactionStrategy', 'TimeWindowCompactionStrategy'];
+  if (!strategy || !known.includes(strategy)) throw new CqlBuildError('Unknown compaction strategy');
+  return `compaction = {'class': '${strategy}'}`;
+}
+
+/** `compression = {'class': '...'}`, or `{'enabled': false}` for none. */
+export function compressionOption(algorithm: CreateTableRequest['compression']): string {
+  if (algorithm === 'none') return `compression = {'enabled': false}`;
+  if (algorithm && ['LZ4Compressor', 'SnappyCompressor', 'DeflateCompressor'].includes(algorithm)) {
+    return `compression = {'class': '${algorithm}'}`;
+  }
+  throw new CqlBuildError('Unknown compression algorithm');
 }
 
 export function buildCreateTableCql(req: CreateTableRequest): string {
@@ -133,21 +153,8 @@ export function buildCreateTableCql(req: CreateTableRequest): string {
   if (ttl !== undefined) options.push(`default_time_to_live = ${ttl}`);
   const gc = nonNegativeInt(req.gcGraceSeconds, 'GC grace seconds');
   if (gc !== undefined) options.push(`gc_grace_seconds = ${gc}`);
-  if (req.compaction) {
-    const known = [
-      'SizeTieredCompactionStrategy',
-      'LeveledCompactionStrategy',
-      'TimeWindowCompactionStrategy',
-    ];
-    if (!known.includes(req.compaction)) throw new CqlBuildError('Unknown compaction strategy');
-    options.push(`compaction = {'class': '${req.compaction}'}`);
-  }
-  if (req.compression) {
-    if (req.compression === 'none') options.push(`compression = {'enabled': false}`);
-    else if (['LZ4Compressor', 'SnappyCompressor', 'DeflateCompressor'].includes(req.compression)) {
-      options.push(`compression = {'class': '${req.compression}'}`);
-    } else throw new CqlBuildError('Unknown compression algorithm');
-  }
+  if (req.compaction) options.push(compactionOption(req.compaction));
+  if (req.compression) options.push(compressionOption(req.compression));
 
   const head = `CREATE TABLE ${req.ifNotExists ? 'IF NOT EXISTS ' : ''}${quoteIdent(req.keyspace)}.${quoteIdent(req.name)}`;
   const body = `(\n  ${defs.join(',\n  ')}\n)`;

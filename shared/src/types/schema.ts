@@ -205,3 +205,52 @@ export interface CreateTableRequest {
   compaction?: CompactionStrategy;
   compression?: CompressionAlgorithm;
 }
+
+/** How a keyspace's replicas are placed: the replication map of CREATE / ALTER KEYSPACE. */
+export interface ReplicationSettings {
+  strategy: ReplicationStrategy;
+  /** SimpleStrategy only. */
+  replicationFactor?: number;
+  /** NetworkTopologyStrategy only: datacenter name → replicas. */
+  datacenters?: Record<string, number>;
+}
+
+/** Body of ALTER KEYSPACE (PATCH /api/schema/keyspaces/:keyspace): what to change, at least one of them. */
+export interface AlterKeyspaceRequest {
+  replication?: ReplicationSettings;
+  durableWrites?: boolean;
+}
+
+/** `caching = {'keys': ..., 'rows_per_partition': ...}`: what each node keeps in its cache. */
+export interface TableCaching {
+  keys: 'ALL' | 'NONE';
+  /** ALL, NONE, or how many rows of each partition. */
+  rowsPerPartition: 'ALL' | 'NONE' | number;
+}
+
+/** Table options to change with ALTER TABLE ... WITH; the ones left out keep their value. */
+export interface TableOptionChanges {
+  /** '' clears the comment. */
+  comment?: string;
+  defaultTimeToLive?: number;
+  gcGraceSeconds?: number;
+  compaction?: CompactionStrategy;
+  compression?: CompressionAlgorithm;
+  caching?: TableCaching;
+}
+
+/** One ALTER TABLE statement. */
+export type AlterTableChange =
+  | { kind: 'add_column'; name: string; type: string; static?: boolean }
+  | { kind: 'drop_column'; name: string }
+  /** Only primary key columns can be renamed. */
+  | { kind: 'rename_column'; from: string; to: string }
+  | { kind: 'options'; options: TableOptionChanges };
+
+/** Body of PATCH /api/schema/keyspaces/:keyspace/tables/:table: the changes, run in order. */
+export interface AlterTableRequest {
+  changes: AlterTableChange[];
+}
+
+/** One change of an ALTER TABLE plan: its statement, or why it can't be made. */
+export type AlterTableStep = { change: AlterTableChange; cql: string } | { change: AlterTableChange; error: string };
