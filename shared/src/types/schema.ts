@@ -26,6 +26,20 @@ export interface TableSchema {
   views?: ViewInfo[];
   /** Set when `table_name` is a materialized view (read-only: Cassandra writes it from its base table). */
   view?: ViewInfo;
+  /** GET .../tables/:t only, for a table: the options ALTER TABLE can change, as they are now. */
+  options?: TableOptions;
+}
+
+/** A table's current options (from system_schema.tables), in the terms of TableOptionChanges. */
+export interface TableOptions {
+  comment: string;
+  defaultTimeToLive: number;
+  gcGraceSeconds: number;
+  /** The strategy's short class name, e.g. `SizeTieredCompactionStrategy`; null when unknown. */
+  compaction: string | null;
+  /** The compressor's short class name, e.g. `LZ4Compressor`, or `none` when compression is off; null when unknown. */
+  compression: string | null;
+  caching: TableCaching | null;
 }
 
 /**

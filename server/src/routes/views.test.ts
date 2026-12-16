@@ -111,8 +111,18 @@ describe('materialized views', () => {
       },
     });
 
+    expect(view.json.data).not.toHaveProperty('options');
+
     const table = await call('GET', '/api/schema/keyspaces/shop/tables/users');
     expect(table.json.data).not.toHaveProperty('view');
+    expect(table.json.data.options).toEqual({
+      comment: '',
+      defaultTimeToLive: 0,
+      gcGraceSeconds: 0,
+      compaction: null,
+      compression: null,
+      caching: null,
+    });
     expect(table.json.data.views.map((v: { name: string }) => v.name)).toEqual(['users_by_email']);
   });
 

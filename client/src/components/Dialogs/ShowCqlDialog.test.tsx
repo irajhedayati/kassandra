@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import type { TableSchema } from '@kassandra/shared';
-import { apiError, mockApi, ok, renderWithProviders, screen, waitFor, within } from '../../test/index.js';
+import { apiError, connectionStatus, mockApi, ok, renderWithProviders, screen, waitFor, within } from '../../test/index.js';
 import { CqlEditor } from '../CqlEditor/CqlEditor.js';
 import { TableInfo } from '../TableInfo/TableInfo.js';
 import { ShowCqlDialog } from './ShowCqlDialog.js';
@@ -36,6 +36,7 @@ function renderTableInfo() {
   const api = mockApi({
     'GET /api/schema/keyspaces/shop/tables/orders': ok(schema),
     'GET /api/metadata/shop/orders': ok({}),
+    'GET /api/profiles/status': ok(connectionStatus()),
     [TABLE_ROUTE]: ok({ cql: TABLE_CQL }),
   });
   const view = renderWithProviders(

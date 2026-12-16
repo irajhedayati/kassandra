@@ -21,6 +21,8 @@ import type {
   IndexInfo,
   IndexTargetType,
   KeyspaceObjects,
+  TableCaching,
+  TableOptions,
   UserTypeInfo,
   ViewInfo,
 } from '@kassandra/shared';
@@ -492,4 +494,47 @@ export async function getKeyspaceObjects(client: CassandraClient, keyspace: stri
     functions,
     aggregates,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Table options
+
+/** `org.apache.cassandra.db.compaction.SizeTieredCompactionStrategy` → `SizeTieredCompactionStrategy`. */
+const shortClass = (name: string) => name.split('.').pop() ?? name;
+
+/** The options of a system_schema.tables row that ALTER TABLE can change (maps as Map or plain objects). */
+export function toTableOptions(row: Record<string, unknown>): TableOptions {
+  const map = (value: unknown) => new Map((entriesOf(value) ?? []).map(([k, v]) => [k, text(v)]));
+  const compaction = map(row['compaction']).get('class');
+  const compression = map(row['compression']);
+  const caching = map(row['caching']);
+  const keys = caching.get('keys');
+  const rows = caching.get('rows_per_partition');
+  const rowsPerPartition: TableCaching['rowsPerPartition'] | null =
+    rows === 'ALL' || rows === 'NONE' ? rows : rows !== undefined && /^\d+$/.test(rows) ? Number(rows) : null;
+  return {
+    comment: text(row['comment']),
+    defaultTimeToLive: Number(row['default_time_to_live'] ?? 0),
+    gcGraceSeconds: Number(row['gc_grace_seconds'] ?? 0),
+    compaction: compaction ? shortClass(compaction) : null,
+    compression:
+      compression.get('enabled') === 'false'
+        ? 'none'
+        : compression.has('class')
+          ? shortClass(compression.get('class')!)
+          : compression.has('sstable_compression')
+            ? shortClass(compression.get('sstable_compression')!)
+            : null,
+    caching: (keys === 'ALL' || keys === 'NONE') && rowsPerPartition !== null ? { keys, rowsPerPartition } : null,
+  };
+}
+
+/** The current options of the table `keyspace.table`, or null when there is no such table. */
+export async function getTableOptions(client: CassandraClient, keyspace: string, table: string): Promise<TableOptions | null> {
+  const [row] = await select(
+    client,
+    'SELECT comment, default_time_to_live, gc_grace_seconds, compaction, compression, caching FROM system_schema.tables WHERE keyspace_name = ? AND table_name = ?',
+    [keyspace, table],
+  );
+  return row ? toTableOptions(row) : null;
 }
