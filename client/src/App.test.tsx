@@ -137,6 +137,31 @@ describe('App', () => {
     });
   });
 
+  it("opens a table's view in the data browser from Table Info", async () => {
+    const { api, queryClient, user } = renderApp(false);
+    api.set(
+      'GET /api/schema/keyspaces/ks/tables/t',
+      ok({
+        ...schema,
+        indexes: [],
+        views: [
+          { keyspace: 'ks', name: 't_by_v', baseTable: 't', whereClause: 'v IS NOT NULL', includeAllColumns: true, columns: [], cql: '' },
+        ],
+      }),
+    );
+    api.set('GET /api/schema/keyspaces/ks/tables/t_by_v', ok({ ...schema, table_name: 't_by_v' }));
+    api.set('GET /api/metadata/ks/t_by_v', ok({}));
+    api.set('POST /api/data/ks/t_by_v/rows', queryResult({ success: true, rows: [], pagingState: null, hasMorePages: false }));
+    await waitForQuery(queryClient, ['connection', 'status']);
+    await user.click(screen.getByRole('button', { name: 'Table Info' }));
+
+    await user.click(await screen.findByRole('button', { name: 't_by_v' }));
+
+    expect(useSelection.getState().table).toBe('t_by_v');
+    await waitFor(() => expect(api.calls('POST /api/data/ks/t_by_v/rows')).toHaveLength(1));
+    expect(screen.queryByRole('region', { name: 'Materialized views' })).not.toBeInTheDocument();
+  });
+
   describe('keyspace panel', () => {
     const keyspaceObjects = {
       replication: { class: 'SimpleStrategy', replication_factor: '1' },
