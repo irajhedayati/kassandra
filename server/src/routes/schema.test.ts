@@ -17,7 +17,20 @@ describe('/api/schema objects', () => {
   let rows: Partial<Record<string, Record<string, unknown>[]>>;
 
   beforeEach(() => {
-    rows = { keyspaces: [{ keyspace_name: 'shop' }, { keyspace_name: 'empty' }] };
+    rows = {
+      keyspaces: [
+        { keyspace_name: 'shop', durable_writes: true, replication: new Map([['class', 'SimpleStrategy'], ['replication_factor', '1']]) },
+        {
+          keyspace_name: 'empty',
+          durable_writes: false,
+          replication: new Map([
+            ['class', 'org.apache.cassandra.locator.SimpleStrategy'],
+            ['replication_factor', '1'],
+          ]),
+        },
+      ],
+      tables: [{ keyspace_name: 'shop', table_name: 'orders' }],
+    };
     const execute = vi.fn(async (query: string, params: unknown[] = []) => {
       const table = /FROM system_schema\.(\w+)/.exec(query)?.[1] ?? '';
       // Answer like Cassandra: only the rows of the keyspace (and table or view) asked for.
@@ -112,8 +125,9 @@ describe('/api/schema objects', () => {
         expect.objectContaining({ name: 'orders_by_status', baseTable: 'orders', includeAllColumns: false }),
       ]);
       expect(json.data.views[0].columns.map((c: { name: string }) => c.name)).toEqual(['status', 'id']);
+      expect(json.data).toMatchObject({ replication: { class: 'SimpleStrategy', replication_factor: '1' }, durableWrites: true });
       expect(json.data.types).toEqual([
-        expect.objectContaining({ name: 'address', fields: [{ name: 'street', type: 'text' }] }),
+        expect.objectContaining({ name: 'address', fields: [{ name: 'street', type: 'text' }], usedBy: [] }),
       ]);
       expect(json.data.functions).toEqual([
         expect.objectContaining({ signature: 'twice(int)', calledOnNullInput: false, language: 'java' }),
@@ -129,7 +143,17 @@ describe('/api/schema objects', () => {
       const { status, json } = await get('/api/schema/keyspaces/empty/objects');
 
       expect(status).toBe(200);
-      expect(json).toEqual({ ok: true, data: { views: [], types: [], functions: [], aggregates: [] } });
+      expect(json).toEqual({
+        ok: true,
+        data: {
+          replication: { class: 'org.apache.cassandra.locator.SimpleStrategy', replication_factor: '1' },
+          durableWrites: false,
+          views: [],
+          types: [],
+          functions: [],
+          aggregates: [],
+        },
+      });
     });
 
     it('answers 404 for an unknown keyspace', async () => {

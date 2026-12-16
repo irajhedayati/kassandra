@@ -73,6 +73,7 @@ export function SchemaNavigator() {
     queryClient.invalidateQueries({ queryKey: ['schema', 'keyspaces'] });
     if (keyspace) {
       queryClient.invalidateQueries({ queryKey: ['schema', 'tables', keyspace] });
+      queryClient.invalidateQueries({ queryKey: ['schema', 'objects', keyspace] });
     }
   };
 

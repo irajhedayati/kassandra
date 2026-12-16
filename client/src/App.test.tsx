@@ -137,6 +137,52 @@ describe('App', () => {
     });
   });
 
+  describe('keyspace panel', () => {
+    const keyspaceObjects = {
+      replication: { class: 'SimpleStrategy', replication_factor: '1' },
+      durableWrites: true,
+      views: [],
+      types: [],
+      functions: [],
+      aggregates: [],
+    };
+    const panel = () => screen.queryByRole('region', { name: 'Keyspace ks' });
+
+    it('opens from the info button next to the keyspace, in place of the table, and closes', async () => {
+      const { api, queryClient, user } = renderApp(false);
+      api.set('GET /api/schema/keyspaces/ks/objects', ok(keyspaceObjects));
+      await waitForQuery(queryClient, ['connection', 'status']);
+
+      const info = screen.getByRole('button', { name: 'Keyspace info' });
+      expect(info).toHaveAttribute('aria-pressed', 'false');
+      await user.click(info);
+
+      expect(await screen.findByText('No user-defined types in this keyspace.')).toBeInTheDocument();
+      expect(info).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('button', { name: 'Data Browser' })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Close keyspace panel' }));
+      expect(panel()).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Data Browser' })).toBeInTheDocument();
+    });
+
+    it('closes when another table is selected', async () => {
+      const { api, queryClient, user } = renderApp(false);
+      api.set('GET /api/schema/keyspaces/ks/objects', ok(keyspaceObjects));
+      api.set('GET /api/schema/keyspaces/ks/tables/u', ok({ ...schema, table_name: 'u' }));
+      api.set('GET /api/metadata/ks/u', ok({}));
+      api.set('POST /api/data/ks/u/rows', queryResult({ success: true, rows: [], pagingState: null, hasMorePages: false }));
+      await waitForQuery(queryClient, ['connection', 'status']);
+      await user.click(screen.getByRole('button', { name: 'Keyspace info' }));
+      expect(await screen.findByRole('region', { name: 'Keyspace ks' })).toBeInTheDocument();
+
+      act(() => useSelection.getState().setTable('u'));
+
+      expect(panel()).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Data Browser' })).toBeInTheDocument();
+    });
+  });
+
   it('renders the CQL editor with the Monaco stand-in', async () => {
     const { queryClient, user } = renderApp(false);
     await waitForQuery(queryClient, ['connection', 'status']);

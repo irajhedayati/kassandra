@@ -9,7 +9,8 @@
  *   POST /keyspaces/:ks/tables              → CREATE TABLE; ApiOk<{ table }>
  *   GET /keyspaces/:ks/tables/:t            → ApiOk<TableSchema>, with the table's indexes and views
  *                                             (and `view`, its definition, when :t is a materialized view)
- *   GET /keyspaces/:ks/objects              → ApiOk<KeyspaceObjects>: views, types, functions, aggregates
+ *   GET /keyspaces/:ks/objects              → ApiOk<KeyspaceObjects>: replication, views, types (with the
+ *                                             tables using them), functions, aggregates
  *   GET /keyspaces/:ks/cql                  → ApiOk<SchemaCql>, the CREATE KEYSPACE statement
  *   GET /keyspaces/:ks/tables/:t/cql        → ApiOk<SchemaCql>, CREATE TABLE plus its CREATE INDEX statements
  *
@@ -39,7 +40,6 @@ import { requireSession, requireWritableSession } from '../cassandra/state.js';
 import {
   getKeyspaces,
   getTables,
-  keyspaceExists,
   getTableSchema,
 } from '../cassandra/schema.js';
 
@@ -151,10 +151,9 @@ schemaRouter.get(
     try {
       const ctx = requireSession();
       const keyspace = requireStringParam(req, 'keyspace');
-      if (!(await keyspaceExists(ctx.client, keyspace))) {
-        throw Object.assign(new Error(`Keyspace ${keyspace} not found.`), { status: 404 });
-      }
-      res.json({ ok: true, data: await getKeyspaceObjects(ctx.client, keyspace) });
+      const objects = await getKeyspaceObjects(ctx.client, keyspace);
+      if (!objects) throw Object.assign(new Error(`Keyspace ${keyspace} not found.`), { status: 404 });
+      res.json({ ok: true, data: objects });
     } catch (err) {
       next(err);
     }

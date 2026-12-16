@@ -76,7 +76,8 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `cassandra/schemaObjects.ts`; the other schema objects: materialized views, user-defined types, indexes, functions
   and aggregates (`system_schema.views`, `.types`, `.indexes`, `.functions`, `.aggregates`), as the shared `ViewInfo`,
   `UserTypeInfo`, `IndexInfo`, `FunctionInfo` and `AggregateInfo`, each with its CREATE statement as `cql`.
-  `GET /api/schema/keyspaces/:ks/objects` returns a keyspace's views, types, functions and aggregates; the table
+  `GET /api/schema/keyspaces/:ks/objects` returns a keyspace's replication, views, types (with `usedBy`, the tables
+  using each, directly or through another type: `typeUsage()`), functions and aggregates; the table
   schema route adds the table's `indexes` and `views`. `sortTypesByDependency()` puts each type after those it uses.
 - `cassandra/describe.ts`; `CREATE KEYSPACE` / `CREATE TABLE` rebuilt from `system_schema`, laid out like
   `cqlsh DESCRIBE` (identifiers quoted only when needed, every `system_schema.tables` column but `id`/`flags` as an
@@ -141,6 +142,10 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `components/DataGrid/`; paginated table view.
 - `components/Forms/`; schema-driven dynamic form (insert/update).
 - `components/TableInfo/`; column metadata panel.
+- `components/KeyspaceInfo/`; `KeyspacePanel`, opened from the info button next to the keyspace in the header and
+  shown in the main pane until the selection changes: replication, types (with the tables using them), functions
+  (body in a read-only Monaco view) and aggregates from `GET /api/schema/keyspaces/:ks/objects`, each with Show CQL
+  (`ShowCqlDialog` also takes a `{ name, cql }` target) and Copy.
 - `components/Configuration/`; Configuration page (config location); shown instead of the app on the first run, and from
   the gear in the sidebar footer.
 - `components/CqlEditor/`; Monaco-based raw CQL editor. The **Enable Tracing** switch (a checkbox item in the ⋯ menu

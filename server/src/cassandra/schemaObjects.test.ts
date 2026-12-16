@@ -7,6 +7,7 @@ import {
   getViews,
   renderCreateView,
   sortTypesByDependency,
+  typeUsage,
   toAggregateInfo,
   toFunctionInfo,
   toIndexInfo,
@@ -176,6 +177,7 @@ describe('user-defined types', () => {
         { name: 'zip', type: 'int' },
         { name: 'Unit', type: 'text' },
       ],
+      usedBy: [],
       cql: 'CREATE TYPE shop.address (\n    street text,\n    zip int,\n    "Unit" text\n);',
     });
   });
@@ -338,16 +340,80 @@ function fakeClient(rows: Partial<Record<string, unknown[]>>) {
   return { client: { execute } as unknown as CassandraClient, execute };
 }
 
+describe('typeUsage', () => {
+  const types = [
+    { keyspace_name: 'shop', type_name: 'address', field_names: ['street'], field_types: ['text'] },
+    { keyspace_name: 'shop', type_name: 'customer', field_names: ['home'], field_types: ['frozen<address>'] },
+    { keyspace_name: 'shop', type_name: 'Money', field_names: ['amount'], field_types: ['decimal'] },
+    { keyspace_name: 'shop', type_name: 'unused', field_names: ['x'], field_types: ['int'] },
+  ].map(toUserTypeInfo);
+
+  it('lists the tables using each type, directly or through another type, once each and by name', () => {
+    const usage = typeUsage(types, [
+      { table: 'orders', type: 'frozen<customer>' },
+      { table: 'orders', type: 'map<text, frozen<"Money">>' },
+      { table: 'invoices', type: 'list<frozen<"Money">>' },
+      { table: 'invoices', type: 'frozen<"Money">' },
+      { table: 'shops', type: 'frozen<address>' },
+      { table: 'users', type: 'text' },
+    ]);
+
+    expect(Object.fromEntries(usage)).toEqual({
+      address: ['orders', 'shops'],
+      customer: ['orders'],
+      Money: ['invoices', 'orders'],
+      unused: [],
+    });
+  });
+});
+
 describe('getKeyspaceObjects', () => {
-  it('returns empty lists for a keyspace without any of these objects', async () => {
-    const { client, execute } = fakeClient({});
-    await expect(getKeyspaceObjects(client, 'empty')).resolves.toEqual({
+  const keyspaces = [
+    {
+      keyspace_name: 'shop',
+      durable_writes: true,
+      replication: new Map([
+        ['class', 'org.apache.cassandra.locator.NetworkTopologyStrategy'],
+        ['dc1', '3'],
+      ]),
+    },
+  ];
+
+  it('returns the replication settings and empty lists for a keyspace without any of these objects', async () => {
+    const { client, execute } = fakeClient({ keyspaces });
+    await expect(getKeyspaceObjects(client, 'shop')).resolves.toEqual({
+      // A plain object, so it survives JSON (a Map would become {}).
+      replication: { class: 'org.apache.cassandra.locator.NetworkTopologyStrategy', dc1: '3' },
+      durableWrites: true,
       views: [],
       types: [],
       functions: [],
       aggregates: [],
     });
-    for (const call of execute.mock.calls) expect(call[1]).toEqual(['empty']);
+    for (const call of execute.mock.calls) expect(call[1]).toEqual(['shop']);
+  });
+
+  it('returns null for an unknown keyspace, reading nothing else', async () => {
+    const { client, execute } = fakeClient({});
+    await expect(getKeyspaceObjects(client, 'nope')).resolves.toBeNull();
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the tables using each type, leaving out views', async () => {
+    const { client } = fakeClient({
+      keyspaces,
+      tables: [{ table_name: 'orders' }],
+      views: [{ keyspace_name: 'shop', view_name: 'orders_by_home', base_table_name: 'orders', include_all_columns: true, where_clause: '' }],
+      columns: [
+        { table_name: 'orders', column_name: 'home', type: 'frozen<address>', kind: 'regular', position: -1 },
+        { table_name: 'orders_by_home', column_name: 'home', type: 'frozen<address>', kind: 'partition_key', position: 0 },
+      ],
+      types: [{ keyspace_name: 'shop', type_name: 'address', field_names: ['street'], field_types: ['text'] }],
+    });
+
+    const objects = await getKeyspaceObjects(client, 'shop');
+
+    expect(objects?.types.map((t) => [t.name, t.usedBy])).toEqual([['address', ['orders']]]);
   });
 
   it('reads every kind, each sorted by name (functions and aggregates then by signature)', async () => {
@@ -362,6 +428,7 @@ describe('getKeyspaceObjects', () => {
       called_on_null_input: true,
     });
     const { client } = fakeClient({
+      keyspaces,
       views: [
         { keyspace_name: 'shop', view_name: 'v_b', base_table_name: 't', include_all_columns: true, where_clause: 'k IS NOT NULL' },
         { keyspace_name: 'shop', view_name: 'v_a', base_table_name: 't', include_all_columns: true, where_clause: 'k IS NOT NULL' },
@@ -380,7 +447,7 @@ describe('getKeyspaceObjects', () => {
       ],
     });
 
-    const objects = await getKeyspaceObjects(client, 'shop');
+    const objects = (await getKeyspaceObjects(client, 'shop'))!;
 
     expect(objects.views.map((v) => [v.name, v.columns.map((c) => c.name)])).toEqual([
       ['v_a', ['k']],

@@ -2,7 +2,8 @@
  * Show CQL: the statements of the keyspace (CREATE KEYSPACE, then its types,
  * functions and aggregates) or table (CREATE TABLE, then its indexes and
  * views), as the server rebuilds them from system_schema, in a read-only
- * editor with Copy and Open in CQL editor.
+ * editor with Copy and Open in CQL editor. A `{ name, cql }` target shows a
+ * statement the caller already has (e.g. one type of the keyspace panel).
  * Esc closes it.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -13,11 +14,8 @@ import { getKeyspaceCql, getTableCql } from '../../api/schema.js';
 import { useMonacoTheme } from '../../state/appearance.js';
 import { useCqlDraft } from '../../state/cqlDraft.js';
 
-/** The keyspace, or the table when `table` is set. */
-export interface ShowCqlTarget {
-  keyspace: string;
-  table?: string;
-}
+/** The keyspace, or the table when `table` is set; or a given statement, titled "CQL for <name>". */
+export type ShowCqlTarget = { keyspace: string; table?: string } | { name: string; cql: string };
 
 interface Props {
   /** What to show; null when closed. */
@@ -30,13 +28,14 @@ export function ShowCqlDialog({ target, onClose }: Props) {
   const pushQuery = useCqlDraft((s) => s.pushQuery);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
 
+  const fromServer = target !== null && 'keyspace' in target ? target : null;
   const cqlQuery = useQuery<SchemaCql>({
-    queryKey: ['schemaCql', target?.keyspace, target?.table ?? null],
+    queryKey: ['schemaCql', fromServer?.keyspace, fromServer?.table ?? null],
     queryFn: () =>
-      target!.table === undefined
-        ? getKeyspaceCql(target!.keyspace)
-        : getTableCql(target!.keyspace, target!.table),
-    enabled: target !== null,
+      fromServer!.table === undefined
+        ? getKeyspaceCql(fromServer!.keyspace)
+        : getTableCql(fromServer!.keyspace, fromServer!.table),
+    enabled: fromServer !== null,
     // The schema may have changed since the last look: fetch it on every open.
     staleTime: 0,
     gcTime: 0,
@@ -54,12 +53,19 @@ export function ShowCqlDialog({ target, onClose }: Props) {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [open, target?.keyspace, target?.table]);
+  }, [open, fromServer?.keyspace, fromServer?.table, target !== null && 'cql' in target ? target.cql : null]);
 
   if (!target) return null;
 
-  const cql = cqlQuery.data?.cql;
-  const name = target.table === undefined ? `keyspace ${target.keyspace}` : `${target.keyspace}.${target.table}`;
+  const cql = 'cql' in target ? target.cql : cqlQuery.data?.cql;
+  const name =
+    'name' in target
+      ? target.name
+      : target.table === undefined
+        ? `keyspace ${target.keyspace}`
+        : `${target.keyspace}.${target.table}`;
+  const loading = fromServer !== null && cqlQuery.isPending;
+  const failed = fromServer !== null && cqlQuery.isError;
 
   const copy = async () => {
     if (cql === undefined) return;
@@ -93,11 +99,11 @@ export function ShowCqlDialog({ target, onClose }: Props) {
           CQL for {name}
         </h2>
         <div className="mt-4 overflow-hidden rounded border border-slate-200">
-          {cqlQuery.isPending ? (
+          {loading ? (
             <p className="px-3 py-6 text-center text-sm text-slate-500">Loading…</p>
-          ) : cqlQuery.isError ? (
+          ) : failed ? (
             <p className="bg-red-50 px-3 py-6 text-center text-sm text-red-700 dark:text-red-300">
-              Failed to load the CQL: {cqlQuery.error.message}
+              Failed to load the CQL: {cqlQuery.error?.message}
             </p>
           ) : (
             <Editor
