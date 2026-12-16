@@ -1,8 +1,11 @@
 import type {
+  AlterKeyspaceRequest,
+  AlterTableChange,
   CreateKeyspaceRequest,
   CreateTableRequest,
   KeyspaceList,
   KeyspaceObjects,
+  SchemaChangeResult,
   SchemaCql,
   TableList,
   TableSchema,
@@ -61,4 +64,32 @@ export function getTableCql(keyspace: string, table: string): Promise<SchemaCql>
   return apiGet<SchemaCql>(
     `/api/schema/keyspaces/${encodeURIComponent(keyspace)}/tables/${encodeURIComponent(table)}/cql`,
   );
+}
+
+const keyspacePath = (keyspace: string) => `/api/schema/keyspaces/${encodeURIComponent(keyspace)}`;
+const tablePath = (keyspace: string, table: string) => `${keyspacePath(keyspace)}/tables/${encodeURIComponent(table)}`;
+const ifExistsQuery = (ifExists: boolean) => (ifExists ? '?ifExists=true' : '');
+
+/** ALTER KEYSPACE: the new replication and/or durable writes. */
+export function alterKeyspace(keyspace: string, req: AlterKeyspaceRequest): Promise<SchemaChangeResult> {
+  return apiSend<SchemaChangeResult>('PATCH', keyspacePath(keyspace), req);
+}
+
+/** DROP KEYSPACE; the server also forgets its favorite and table metadata. */
+export function dropKeyspace(keyspace: string, { ifExists = false } = {}): Promise<SchemaChangeResult> {
+  return apiSend<SchemaChangeResult>('DELETE', `${keyspacePath(keyspace)}${ifExistsQuery(ifExists)}`);
+}
+
+/** ALTER TABLE, one statement per change, run in order (see planAlterTable in @kassandra/shared). */
+export function alterTable(keyspace: string, table: string, changes: AlterTableChange[]): Promise<SchemaChangeResult> {
+  return apiSend<SchemaChangeResult>('PATCH', tablePath(keyspace, table), { changes });
+}
+
+export function truncateTable(keyspace: string, table: string): Promise<SchemaChangeResult> {
+  return apiSend<SchemaChangeResult>('POST', `${tablePath(keyspace, table)}/truncate`);
+}
+
+/** DROP TABLE; the server also deletes its column metadata. */
+export function dropTable(keyspace: string, table: string, { ifExists = false } = {}): Promise<SchemaChangeResult> {
+  return apiSend<SchemaChangeResult>('DELETE', `${tablePath(keyspace, table)}${ifExistsQuery(ifExists)}`);
 }

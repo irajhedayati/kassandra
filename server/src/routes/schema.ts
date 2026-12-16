@@ -14,17 +14,46 @@
  *   GET /keyspaces/:ks/cql                  → ApiOk<SchemaCql>, the CREATE KEYSPACE statement
  *   GET /keyspaces/:ks/tables/:t/cql        → ApiOk<SchemaCql>, CREATE TABLE plus its CREATE INDEX statements
  *
+ *   PATCH  /keyspaces/:ks                   → ALTER KEYSPACE (AlterKeyspaceRequest); ApiOk<SchemaChangeResult>
+ *   DELETE /keyspaces/:ks[?ifExists=true]   → DROP KEYSPACE; ApiOk<SchemaChangeResult>
+ *   PATCH  /keyspaces/:ks/tables/:t         → ALTER TABLE (AlterTableRequest), one statement per change
+ *   POST   /keyspaces/:ks/tables/:t/truncate → TRUNCATE TABLE
+ *   DELETE /keyspaces/:ks/tables/:t[?ifExists=true] → DROP TABLE
+ *
  * The cql routes and /objects answer 404 when the keyspace or table doesn't
  * exist. `/tables/:t/cql` also takes a materialized view (CREATE MATERIALIZED VIEW).
  *
- * The POST routes are refused (403) while the connected profile is read-only.
+ * The POST, PATCH and DELETE routes are refused (403) while the connected
+ * profile is read-only; the schema changes also for system keyspaces (403).
+ * An invalid change is a 400 with the builder's message (see
+ * shared/src/schema-changes.ts). The statements of a change run in order,
+ * stopping at the first that fails, and the nodes are given time to agree on
+ * the new schema (cassandra/schemaChange.ts); the result reports each
+ * statement, and `success: false` with Cassandra's error when one failed.
+ *
+ * Schema changes keep Kassandra's own data in step, for the connected
+ * profile: dropping a table deletes its column metadata, dropping or renaming
+ * a column drops or moves that column's, and dropping a keyspace removes it
+ * from the favorites and deletes its tables' metadata.
  *
  * Owns: src/cassandra/schema.ts, src/cassandra/describe.ts, src/cassandra/schemaObjects.ts.
  */
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import { CqlBuildError, buildCreateTableCql } from '@kassandra/shared';
+import { z } from 'zod';
+import {
+  CqlBuildError,
+  buildAlterKeyspaceCql,
+  buildAlterTableCql,
+  buildCreateTableCql,
+  buildDropKeyspaceCql,
+  buildDropTableCql,
+  buildTruncateTableCql,
+  isSystemKeyspace,
+} from '@kassandra/shared';
 import type {
+  AlterTableChange,
   ApiOk,
+  SchemaChangeResult,
   CreateKeyspaceRequest,
   CreateTableRequest,
   KeyspaceList,
@@ -37,6 +66,13 @@ import { buildCreateKeyspaceCql } from '../cassandra/keyspace.js';
 import { describeKeyspace, describeTable } from '../cassandra/describe.js';
 import { getKeyspaceObjects, getTableIndexes, getViewNames, getViewsOf } from '../cassandra/schemaObjects.js';
 import { requireSession, requireWritableSession } from '../cassandra/state.js';
+import { runSchemaChange } from '../cassandra/schemaChange.js';
+import {
+  deleteColumnMetadata,
+  deleteTableMetadata,
+  forgetKeyspace,
+  renameColumnMetadata,
+} from '../config/store.js';
 import {
   getKeyspaces,
   getTables,
@@ -181,6 +217,173 @@ schemaRouter.get(
       const keyspace = requireStringParam(req, 'keyspace');
       const table = requireStringParam(req, 'table');
       res.json({ ok: true, data: { cql: await describeTable(ctx.client, keyspace, table) } });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// ---------- schema changes ----------
+
+const withStatus = (err: Error, status: number) => Object.assign(err, { status });
+
+/** A builder's CqlBuildError as a 400; anything else unchanged. */
+function build<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof CqlBuildError) throw withStatus(err, 400);
+    throw err;
+  }
+}
+
+/** The first problem with a request body, as a 400. */
+function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
+  const parsed = schema.safeParse(body ?? {});
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  const field = issue?.path.join('.');
+  throw withStatus(new Error(issue ? `${field ? `${field}: ` : ''}${issue.message}` : 'Invalid request'), 400);
+}
+
+/** The session, for a change to `keyspace`: 403 for a read-only profile or a system keyspace. */
+function requireSchemaChange(action: string, keyspace: string) {
+  const ctx = requireWritableSession(action);
+  if (isSystemKeyspace(keyspace)) {
+    throw withStatus(new Error(`${keyspace} is one of Cassandra's system keyspaces, which Kassandra doesn't change.`), 403);
+  }
+  return ctx;
+}
+
+const ifExists = (req: Request) => req.query['ifExists'] === 'true';
+
+const replicationSchema = z.object({
+  strategy: z.enum(['SimpleStrategy', 'NetworkTopologyStrategy']),
+  replicationFactor: z.number().optional(),
+  datacenters: z.record(z.string(), z.number()).optional(),
+});
+
+const alterKeyspaceSchema = z.object({
+  replication: replicationSchema.optional(),
+  durableWrites: z.boolean().optional(),
+});
+
+const optionChangesSchema = z.object({
+  comment: z.string().optional(),
+  defaultTimeToLive: z.number().optional(),
+  gcGraceSeconds: z.number().optional(),
+  compaction: z.enum(['SizeTieredCompactionStrategy', 'LeveledCompactionStrategy', 'TimeWindowCompactionStrategy']).optional(),
+  compression: z.enum(['LZ4Compressor', 'SnappyCompressor', 'DeflateCompressor', 'none']).optional(),
+  caching: z
+    .object({ keys: z.enum(['ALL', 'NONE']), rowsPerPartition: z.union([z.enum(['ALL', 'NONE']), z.number()]) })
+    .optional(),
+});
+
+const alterTableSchema = z.object({
+  changes: z.array(
+    z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('add_column'), name: z.string(), type: z.string(), static: z.boolean().optional() }),
+      z.object({ kind: z.literal('drop_column'), name: z.string() }),
+      z.object({ kind: z.literal('rename_column'), from: z.string(), to: z.string() }),
+      z.object({ kind: z.literal('options'), options: optionChangesSchema }),
+    ]),
+  ),
+});
+
+/** The table's schema with its indexes and views, as the ALTER / TRUNCATE / DROP builders check it. */
+async function tableForChange(client: Parameters<typeof getTableSchema>[0], keyspace: string, table: string) {
+  const [schema, indexes, { views, view }] = await Promise.all([
+    getTableSchema(client, keyspace, table),
+    getTableIndexes(client, keyspace, table),
+    getViewsOf(client, keyspace, table),
+  ]);
+  return { ...schema, indexes, views, ...(view ? { view } : {}) } satisfies TableSchema;
+}
+
+schemaRouter.patch(
+  '/keyspaces/:keyspace',
+  async (req: Request, res: Response<ApiOk<SchemaChangeResult>>, next: NextFunction) => {
+    try {
+      const keyspace = requireStringParam(req, 'keyspace');
+      const ctx = requireSchemaChange('Altering keyspaces', keyspace);
+      const body = parseBody(alterKeyspaceSchema, req.body);
+      const cql = build(() => buildAlterKeyspaceCql(keyspace, body));
+      res.json({ ok: true, data: await runSchemaChange(ctx.client, [cql]) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schemaRouter.delete(
+  '/keyspaces/:keyspace',
+  async (req: Request, res: Response<ApiOk<SchemaChangeResult>>, next: NextFunction) => {
+    try {
+      const keyspace = requireStringParam(req, 'keyspace');
+      const ctx = requireSchemaChange('Dropping keyspaces', keyspace);
+      const cql = build(() => buildDropKeyspaceCql(keyspace, { ifExists: ifExists(req) }));
+      const result = await runSchemaChange(ctx.client, [cql], () => forgetKeyspace(ctx.profile.name, keyspace));
+      res.json({ ok: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schemaRouter.patch(
+  '/keyspaces/:keyspace/tables/:table',
+  async (req: Request, res: Response<ApiOk<SchemaChangeResult>>, next: NextFunction) => {
+    try {
+      const keyspace = requireStringParam(req, 'keyspace');
+      const table = requireStringParam(req, 'table');
+      const ctx = requireSchemaChange('Altering tables', keyspace);
+      const { changes } = parseBody(alterTableSchema, req.body) as { changes: AlterTableChange[] };
+      const schema = await tableForChange(ctx.client, keyspace, table);
+      if (schema.columns.length === 0) throw withStatus(new Error(`Table ${keyspace}.${table} not found.`), 404);
+      const statements = build(() => buildAlterTableCql(schema, changes));
+      const result = await runSchemaChange(ctx.client, statements, async (i) => {
+        const change = changes[i]!;
+        if (change.kind === 'drop_column') await deleteColumnMetadata(ctx.profile.name, keyspace, table, change.name);
+        if (change.kind === 'rename_column') {
+          await renameColumnMetadata(ctx.profile.name, keyspace, table, change.from, change.to);
+        }
+      });
+      res.json({ ok: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schemaRouter.post(
+  '/keyspaces/:keyspace/tables/:table/truncate',
+  async (req: Request, res: Response<ApiOk<SchemaChangeResult>>, next: NextFunction) => {
+    try {
+      const keyspace = requireStringParam(req, 'keyspace');
+      const table = requireStringParam(req, 'table');
+      const ctx = requireSchemaChange('Truncating tables', keyspace);
+      const schema = await tableForChange(ctx.client, keyspace, table);
+      const cql = build(() => buildTruncateTableCql(keyspace, table, schema));
+      res.json({ ok: true, data: await runSchemaChange(ctx.client, [cql]) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schemaRouter.delete(
+  '/keyspaces/:keyspace/tables/:table',
+  async (req: Request, res: Response<ApiOk<SchemaChangeResult>>, next: NextFunction) => {
+    try {
+      const keyspace = requireStringParam(req, 'keyspace');
+      const table = requireStringParam(req, 'table');
+      const ctx = requireSchemaChange('Dropping tables', keyspace);
+      const schema = await tableForChange(ctx.client, keyspace, table);
+      const cql = build(() => buildDropTableCql(keyspace, table, { ifExists: ifExists(req) }, schema));
+      const result = await runSchemaChange(ctx.client, [cql], () =>
+        deleteTableMetadata(ctx.profile.name, keyspace, table),
+      );
+      res.json({ ok: true, data: result });
     } catch (err) {
       next(err);
     }

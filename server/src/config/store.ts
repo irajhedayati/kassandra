@@ -72,6 +72,47 @@ export function setColumnMetadata(
   return serialize(() => getRepository().setColumnMetadata({ connection, keyspace, table }, column, metadata));
 }
 
+/** Remove the table's column metadata (the table was dropped). */
+export function deleteTableMetadata(connection: string, keyspace: string, table: string): Promise<void> {
+  return serialize(() => getRepository().deleteTableMetadata({ connection, keyspace, table }));
+}
+
+/** Remove one column's metadata (the column was dropped). */
+export function deleteColumnMetadata(connection: string, keyspace: string, table: string, column: string): Promise<void> {
+  const ref = { connection, keyspace, table };
+  return serialize(async () => {
+    const repository = getRepository();
+    const columns = await repository.getTableMetadata(ref);
+    if (!(column in columns)) return;
+    const { [column]: _dropped, ...rest } = columns;
+    await repository.replaceTableMetadata(ref, rest);
+  });
+}
+
+/** Move a column's metadata to its new name (the column was renamed). */
+export function renameColumnMetadata(
+  connection: string,
+  keyspace: string,
+  table: string,
+  from: string,
+  to: string,
+): Promise<void> {
+  return serialize(() => getRepository().renameColumnMetadata({ connection, keyspace, table }, from, to));
+}
+
+/** Remove the keyspace from the profile's favorites and the metadata of its tables (the keyspace was dropped). */
+export function forgetKeyspace(connection: string, keyspace: string): Promise<void> {
+  return serialize(async () => {
+    const repository = getRepository();
+    for (const t of await repository.listTables()) {
+      if (t.connection === connection && t.keyspace === keyspace) await repository.deleteTableMetadata(t);
+    }
+    if ((await repository.getFavoriteKeyspaces(connection)).includes(keyspace)) {
+      await repository.removeFavoriteKeyspace(connection, keyspace);
+    }
+  });
+}
+
 /** Every table that has metadata, as the entries of the "import from" list, sorted by name. */
 export function listTableFiles(): Promise<TableMetadataFile[]> {
   return serialize(async () =>

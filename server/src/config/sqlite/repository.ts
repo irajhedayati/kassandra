@@ -636,6 +636,27 @@ export class SqliteRepository implements ConfigRepository {
     this.db.transaction((tx) => this.writeTable(tx, ref, columns));
   }
 
+  async deleteTableMetadata(ref: TableRef): Promise<void> {
+    // Its columns, enum values and map entries go with it (ON DELETE CASCADE).
+    this.db.transaction((tx) => {
+      const tableId = this.findTable(tx, ref);
+      if (tableId !== undefined) tx.delete(s.tableMetadata).where(eq(s.tableMetadata.id, tableId)).run();
+    });
+  }
+
+  async renameColumnMetadata(ref: TableRef, from: string, to: string): Promise<void> {
+    if (from === to) return;
+    this.db.transaction((tx) => {
+      const tableId = this.findTable(tx, ref);
+      if (tableId === undefined) return;
+      const column = (name: string) => and(eq(s.columnMetadata.tableId, tableId), eq(s.columnMetadata.columnName, name));
+      const source = tx.select({ id: s.columnMetadata.id }).from(s.columnMetadata).where(column(from)).get();
+      if (!source) return;
+      tx.delete(s.columnMetadata).where(column(to)).run();
+      tx.update(s.columnMetadata).set({ columnName: to }).where(eq(s.columnMetadata.id, source.id)).run();
+    });
+  }
+
   async listTables(): Promise<TableSummary[]> {
     return this.db
       .select({

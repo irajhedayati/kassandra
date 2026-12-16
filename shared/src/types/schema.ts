@@ -254,3 +254,29 @@ export interface AlterTableRequest {
 
 /** One change of an ALTER TABLE plan: its statement, or why it can't be made. */
 export type AlterTableStep = { change: AlterTableChange; cql: string } | { change: AlterTableChange; error: string };
+
+/** What became of one statement of a schema change. */
+export interface SchemaStatementResult {
+  cql: string;
+  /** `skipped`: not run, because an earlier statement failed. */
+  status: 'applied' | 'failed' | 'skipped';
+  /** Cassandra's error, for a failed statement. */
+  error?: string;
+}
+
+/**
+ * Payload of the schema change routes (ALTER, TRUNCATE, DROP): each statement
+ * in the order run, stopping at the first that fails.
+ */
+export interface SchemaChangeResult {
+  /** Every statement was applied. */
+  success: boolean;
+  statements: SchemaStatementResult[];
+  /**
+   * Whether the nodes agreed on the new schema in time (true when nothing was
+   * applied). False: the change is made, but not every node sees it yet.
+   */
+  schemaAgreement: boolean;
+  /** The failure, or the warning about schema agreement. */
+  message?: string;
+}

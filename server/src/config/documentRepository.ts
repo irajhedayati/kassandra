@@ -49,6 +49,7 @@ import {
 import type { ConfigStorage } from './storage.js';
 import {
   deleteConnectionTables,
+  deleteTableMetadata,
   listTableFiles,
   readTableMetadata,
   writeTableMetadata,
@@ -303,6 +304,17 @@ export class DocumentRepository implements ConfigRepository {
 
   replaceTableMetadata(ref: TableRef, columns: TableColumns): Promise<void> {
     return writeTableMetadata(this.storage, ref.connection, ref.keyspace, ref.table, columns);
+  }
+
+  deleteTableMetadata(ref: TableRef): Promise<void> {
+    return deleteTableMetadata(this.storage, ref.connection, ref.keyspace, ref.table);
+  }
+
+  async renameColumnMetadata(ref: TableRef, from: string, to: string): Promise<void> {
+    const columns = await this.getTableMetadata(ref);
+    if (from === to || !(from in columns)) return;
+    const { [from]: moved, ...rest } = columns;
+    await writeTableMetadata(this.storage, ref.connection, ref.keyspace, ref.table, { ...rest, [to]: moved! });
   }
 
   async listTables(): Promise<TableSummary[]> {
