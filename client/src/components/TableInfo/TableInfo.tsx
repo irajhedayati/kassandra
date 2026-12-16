@@ -1,7 +1,10 @@
 /**
  * Table info panel: schema readout (column name, type, key kind, hide,
- * map-schema editor for map columns). For a materialized view it also shows
- * the base table (a link that selects it) and the view's WHERE clause.
+ * map-schema editor for map columns). A table's indexed columns are marked,
+ * and its indexes and the materialized views built on it are listed after the
+ * columns (a view opens in the data browser through `onBrowse`). For a
+ * materialized view it shows the base table (a link that selects it) and the
+ * view's WHERE clause instead.
  *
  * Edits are held in local draft state and only persisted when the user
  * clicks Save; Cancel discards them and reverts to the last saved metadata.
@@ -28,10 +31,13 @@ import { ImportSchemaDialog } from '../Dialogs/ImportSchemaDialog.js';
 import { ShowCqlDialog } from '../Dialogs/ShowCqlDialog.js';
 import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
 import { useSelection } from '../../state/selection.js';
+import { IndexedMarker, TableIndexes, TableViews, indexedColumns } from './IndexesAndViews.js';
 
 interface Props {
   keyspace: string;
   table: string;
+  /** Opens a materialized view of the table in the data browser; selecting it is the fallback. */
+  onBrowse?: (view: string) => void;
 }
 
 interface MapEditorTarget {
@@ -77,7 +83,7 @@ function parseEnumValuesText(text: string): string[] {
     .filter((v) => v !== '');
 }
 
-export function TableInfo({ keyspace, table }: Props) {
+export function TableInfo({ keyspace, table, onBrowse }: Props) {
   const queryClient = useQueryClient();
   const setTable = useSelection((s) => s.setTable);
   const [mapEditor, setMapEditor] = useState<MapEditorTarget | null>(null);
@@ -224,6 +230,8 @@ export function TableInfo({ keyspace, table }: Props) {
   };
 
   const view = schemaQuery.data.view ?? null;
+  const indexes = schemaQuery.data.indexes ?? [];
+  const indexesByColumn = indexedColumns(indexes);
 
   return (
     <div>
@@ -321,7 +329,10 @@ export function TableInfo({ keyspace, table }: Props) {
               const hide = meta.hide ?? false;
               return (
                 <tr key={col.name} className="border-t border-slate-200">
-                  <td className="px-3 py-2 font-mono">{col.name}</td>
+                  <td className="px-3 py-2 font-mono">
+                    {col.name}
+                    {indexesByColumn.has(col.name) && <IndexedMarker indexes={indexesByColumn.get(col.name)!} />}
+                  </td>
                   <td className="px-3 py-2">
                     {isText ? (
                       <div className="flex flex-col gap-1">
@@ -397,6 +408,14 @@ export function TableInfo({ keyspace, table }: Props) {
           Save failed: {(saveMutation.error as Error).message}
         </div>
       ) : null}
+
+      {/* Cassandra allows neither indexes nor views on a view. */}
+      {!view && (
+        <>
+          <TableIndexes indexes={indexes} />
+          <TableViews views={schemaQuery.data.views ?? []} onBrowse={onBrowse ?? setTable} />
+        </>
+      )}
 
       {mapEditor ? (
         <MapSchemaEditor

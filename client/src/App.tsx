@@ -172,7 +172,16 @@ export function App() {
                 {tab === 'insert' && (
                   <InsertForm keyspace={keyspace} table={table} onCancel={() => setTab('data')} />
                 )}
-                {tab === 'info' && <TableInfo keyspace={keyspace} table={table} />}
+                {tab === 'info' && (
+                  <TableInfo
+                    keyspace={keyspace}
+                    table={table}
+                    onBrowse={(name) => {
+                      useSelection.getState().setTable(name);
+                      setTab('data');
+                    }}
+                  />
+                )}
               </div>
             </div>
           )}
