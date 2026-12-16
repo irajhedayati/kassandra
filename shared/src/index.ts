@@ -5,6 +5,7 @@ export * from './types/history.js';
 export * from './types/api.js';
 export * from './types/cql-types.js';
 export * from './create-table.js';
+export * from './schema-changes.js';
 export * from './saved-query.js';
 export * from './cql-statements.js';
 export * from './cql-format.js';

@@ -5,7 +5,7 @@
  *
  * Reference: https://docs.datastax.com/en/cql-oss/3.3/cql/cql_reference/cqlCreateKeyspace.html
  */
-import type { CreateKeyspaceRequest } from '@kassandra/shared';
+import { CqlBuildError, replicationCql, type CreateKeyspaceRequest } from '@kassandra/shared';
 
 // Cassandra keyspace names: alphanumeric/underscore, start with a letter,
 // at most 48 characters.
@@ -17,15 +17,7 @@ function invalid(message: string): Error {
   return err;
 }
 
-function checkReplicas(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
-    throw invalid(`${label} must be a whole number of at least 1`);
-  }
-  return value;
-}
-
 const quoteIdent = (s: string) => `"${s.replace(/"/g, '""')}"`;
-const quoteString = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 export function buildCreateKeyspaceCql(req: CreateKeyspaceRequest): string {
   if (!KEYSPACE_NAME.test(req.name)) {
@@ -34,20 +26,13 @@ export function buildCreateKeyspaceCql(req: CreateKeyspaceRequest): string {
     );
   }
 
+  // Shared with ALTER KEYSPACE (and the client's previews).
   let replication: string;
-  if (req.strategy === 'SimpleStrategy') {
-    const rf = checkReplicas(req.replicationFactor, 'Replication factor');
-    replication = `{'class': 'SimpleStrategy', 'replication_factor': ${rf}}`;
-  } else if (req.strategy === 'NetworkTopologyStrategy') {
-    const entries = Object.entries(req.datacenters ?? {});
-    if (entries.length === 0) throw invalid('Add at least one datacenter');
-    const parts = entries.map(([dc, n]) => {
-      if (dc.trim() === '') throw invalid('Datacenter name is required');
-      return `${quoteString(dc)}: ${checkReplicas(n, `Replicas for "${dc}"`)}`;
-    });
-    replication = `{'class': 'NetworkTopologyStrategy', ${parts.join(', ')}}`;
-  } else {
-    throw invalid('Unknown replication strategy');
+  try {
+    replication = replicationCql(req);
+  } catch (err) {
+    if (err instanceof CqlBuildError) throw invalid(err.message);
+    throw err;
   }
 
   return (
