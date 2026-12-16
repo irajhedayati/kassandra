@@ -335,6 +335,56 @@ export function describeRepositoryContract(
           await r.setColumnMetadata(odd, 'wéird "col"', { hide: true });
           expect(await r.getTableMetadata(odd)).toEqual({ 'wéird "col"': { hide: true } });
         }));
+
+      it('deletes one table, leaving the other tables and connections', () =>
+        withRepository(async (r) => {
+          await r.upsertProfile(profile('c1'));
+          await r.upsertProfile(profile('c2'));
+          await r.replaceTableMetadata(ref('c1'), rich);
+          await r.replaceTableMetadata(ref('c1', 'other'), { a: { hide: true } });
+          await r.replaceTableMetadata(ref('c2'), { a: { hide: true } });
+
+          await r.deleteTableMetadata(ref('c1'));
+
+          expect(await r.getTableMetadata(ref('c1'))).toEqual({});
+          expect(await r.getTableMetadata(ref('c1', 'other'))).toEqual({ a: { hide: true } });
+          expect(await r.getTableMetadata(ref('c2'))).toEqual({ a: { hide: true } });
+          expect((await r.listTables()).map((t) => `${t.connection}/${t.table}`).sort()).toEqual(['c1/other', 'c2/t']);
+          // Deleting what isn't there is fine, and so is using the table again.
+          await r.deleteTableMetadata(ref('c1'));
+          await r.deleteTableMetadata(ref('nobody'));
+          await r.setColumnMetadata(ref('c1'), 'b', { hide: false });
+          expect(await r.getTableMetadata(ref('c1'))).toEqual({ b: { hide: false } });
+        }));
+
+      it('renames a column, keeping all of its metadata and the other columns', () =>
+        withRepository(async (r) => {
+          await r.upsertProfile(profile('p'));
+          await r.replaceTableMetadata(ref('p'), rich);
+          await r.replaceTableMetadata(ref('p', 'other'), { attrs: { hide: true } });
+
+          await r.renameColumnMetadata(ref('p'), 'attrs', 'Attributes');
+
+          const { attrs, ...rest } = rich;
+          expect(await r.getTableMetadata(ref('p'))).toEqual({ ...rest, Attributes: attrs });
+          expect(await r.getTableMetadata(ref('p', 'other'))).toEqual({ attrs: { hide: true } });
+        }));
+
+      it('replaces metadata left under the new name, and ignores a column or table without metadata', () =>
+        withRepository(async (r) => {
+          await r.upsertProfile(profile('p'));
+          await r.replaceTableMetadata(ref('p'), { a: { hide: true }, b: { display_type: 'JSON' } });
+
+          await r.renameColumnMetadata(ref('p'), 'a', 'b');
+          expect(await r.getTableMetadata(ref('p'))).toEqual({ b: { hide: true } });
+
+          await r.renameColumnMetadata(ref('p'), 'missing', 'c');
+          await r.renameColumnMetadata(ref('p'), 'b', 'b');
+          await r.renameColumnMetadata(ref('p', 'none'), 'a', 'c');
+          expect(await r.getTableMetadata(ref('p'))).toEqual({ b: { hide: true } });
+          expect(await r.getTableMetadata(ref('p', 'none'))).toEqual({});
+          expect((await r.listTables()).map((t) => t.table)).toEqual(['t']);
+        }));
     });
 
     describe('query history', () => {

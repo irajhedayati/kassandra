@@ -653,6 +653,33 @@ export class SqlRepository implements ConfigRepository {
     await this.db.transaction().execute((tx) => this.writeTable(tx, ref, columns));
   }
 
+  async deleteTableMetadata(ref: TableRef): Promise<void> {
+    // Its columns, enum values and map entries go with it (ON DELETE CASCADE).
+    await this.db
+      .deleteFrom('table_metadata')
+      .where('connection_name', '=', ref.connection)
+      .where('keyspace', '=', ref.keyspace)
+      .where('table_name', '=', ref.table)
+      .execute();
+  }
+
+  async renameColumnMetadata(ref: TableRef, from: string, to: string): Promise<void> {
+    if (from === to) return;
+    await this.db.transaction().execute(async (tx) => {
+      const tableId = await this.findTable(tx, ref);
+      if (tableId === undefined) return;
+      const source = await tx
+        .selectFrom('column_metadata')
+        .select('id')
+        .where('table_id', '=', tableId)
+        .where('column_name', '=', from)
+        .executeTakeFirst();
+      if (!source) return;
+      await tx.deleteFrom('column_metadata').where('table_id', '=', tableId).where('column_name', '=', to).execute();
+      await tx.updateTable('column_metadata').set({ column_name: to }).where('id', '=', source.id).execute();
+    });
+  }
+
   async listTables(): Promise<TableSummary[]> {
     const rows = await this.db
       .selectFrom('table_metadata as t')

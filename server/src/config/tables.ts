@@ -105,6 +105,15 @@ export function writeTableMetadata(
   return storage.put(tableKey(connection, keyspace, table), metadata);
 }
 
+export function deleteTableMetadata(
+  storage: ConfigStorage,
+  connection: string,
+  keyspace: string,
+  table: string,
+): Promise<void> {
+  return storage.delete(tableKey(connection, keyspace, table));
+}
+
 export async function tableMetadataExists(
   storage: ConfigStorage,
   connection: string,

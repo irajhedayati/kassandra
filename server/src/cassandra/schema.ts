@@ -2,27 +2,16 @@
  * Schema introspection; queries system_schema.keyspaces / .tables / .columns.
  * Mirrors legacy/src/database/model.py SchemaInspector (lines 250–376).
  *
- * System keyspaces filtered out:
- *   system, system_auth, system_schema, system_distributed,
- *   system_traces, system_views, system_virtual_schema
+ * System keyspaces (`SYSTEM_KEYSPACES` in @kassandra/shared) are left out of the list.
  */
 import type { Client as CassandraClient } from 'cassandra-driver';
+import { isSystemKeyspace } from '@kassandra/shared';
 import type {
   ColumnInfo,
   ColumnKind,
   ClusteringOrder,
   TableSchema,
 } from '@kassandra/shared';
-
-const SYSTEM_KEYSPACES = new Set<string>([
-  'system',
-  'system_auth',
-  'system_schema',
-  'system_distributed',
-  'system_traces',
-  'system_views',
-  'system_virtual_schema',
-]);
 
 const KIND_VALUES: ReadonlySet<ColumnKind> = new Set<ColumnKind>([
   'partition_key',
@@ -55,7 +44,7 @@ export async function getKeyspaces(client: CassandraClient): Promise<string[]> {
   const names: string[] = [];
   for (const row of result.rows) {
     const name = row['keyspace_name'];
-    if (typeof name === 'string' && !SYSTEM_KEYSPACES.has(name)) {
+    if (typeof name === 'string' && !isSystemKeyspace(name)) {
       names.push(name);
     }
   }

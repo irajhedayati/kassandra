@@ -132,6 +132,13 @@ export interface ConfigRepository {
   setColumnMetadata(ref: TableRef, column: string, metadata: ColumnMetadata): Promise<ColumnMetadata>;
   /** Replace all of the table's metadata. */
   replaceTableMetadata(ref: TableRef, columns: TableColumns): Promise<void>;
+  /** Remove all of the table's metadata (the table was dropped). Nothing happens if it has none. */
+  deleteTableMetadata(ref: TableRef): Promise<void>;
+  /**
+   * Move a column's metadata to its new name (the column was renamed),
+   * replacing any left under `to`. Nothing happens if `from` has none.
+   */
+  renameColumnMetadata(ref: TableRef, from: string, to: string): Promise<void>;
   /** Every table that has metadata. */
   listTables(): Promise<TableSummary[]>;
 

@@ -36,6 +36,19 @@ import type {
   TableSchema,
 } from './types/schema.js';
 
+/** Cassandra's own keyspaces: hidden from the keyspace list, and their schema is never changed from Kassandra. */
+export const SYSTEM_KEYSPACES: readonly string[] = [
+  'system',
+  'system_auth',
+  'system_schema',
+  'system_distributed',
+  'system_traces',
+  'system_views',
+  'system_virtual_schema',
+];
+
+export const isSystemKeyspace = (keyspace: string): boolean => SYSTEM_KEYSPACES.includes(keyspace);
+
 const tableName = (keyspace: string, table: string) => `${quoteIdent(keyspace)}.${quoteIdent(table)}`;
 
 function requireName(name: string, what: string): void {

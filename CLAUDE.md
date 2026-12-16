@@ -84,6 +84,14 @@ legacy/  ; original Python/Streamlit app (reference only)
   option; the text helpers are in `cqlText.ts`); served by `GET /api/schema/keyspaces/:ks/cql` (followed by the
   keyspace's types, functions and aggregates) and `.../tables/:t/cql` (followed by its indexes and views; a view's
   name gives its `CREATE MATERIALIZED VIEW`).
+- `cassandra/schemaChange.ts`; runs schema changes (ALTER / TRUNCATE / DROP, built in `shared/src/schema-changes.ts`)
+  one statement at a time, stopping at the first failure, then waits for schema agreement
+  (`metadata.checkSchemaAgreement()`, up to the driver's `maxSchemaAgreementWaitSeconds`) and returns a
+  `SchemaChangeResult` (each statement applied / failed / skipped, `schemaAgreement`). The routes
+  (`PATCH|DELETE /api/schema/keyspaces/:ks`, `PATCH|DELETE .../tables/:t`, `POST .../tables/:t/truncate`) refuse
+  read-only profiles and system keyspaces (`isSystemKeyspace`, shared) with 403, invalid changes with 400, and keep
+  the connected profile's data in step: column metadata of dropped tables and columns is deleted, a renamed column's
+  moves (`deleteTableMetadata` / `renameColumnMetadata`, in every backend), a dropped keyspace leaves the favorites.
 - `cassandra/repository.ts`; row CRUD using prepared statements; paging-state is base64-encoded for the wire.
   `readRows` with `withTtlWritetime` also selects `TTL`/`WRITETIME` of the columns `supportsTtlWritetime()` (shared)
   accepts and returns them as `QueryResult.meta`, one entry per row, beside the rows rather than in them.
