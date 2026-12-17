@@ -11,6 +11,7 @@ import {
   toAggregateInfo,
   toFunctionInfo,
   toIndexInfo,
+  toTableOptions,
   toUserTypeInfo,
   toViewInfo,
   type AggregateRow,
@@ -483,5 +484,54 @@ describe('getTableIndexes and getViews', () => {
     });
     expect((await getViews(client, 'shop', 'orders')).map((v) => v.name)).toEqual(['on_orders']);
     expect(await getViews(client, 'shop', 'items')).toEqual([]);
+  });
+});
+
+describe('toTableOptions', () => {
+  it('reads the options of a Cassandra 4 table, with the short class names', () => {
+    expect(
+      toTableOptions({
+        comment: "Customer's orders",
+        default_time_to_live: 0,
+        gc_grace_seconds: 864000,
+        compaction: new Map([
+          ['class', 'org.apache.cassandra.db.compaction.SizeTieredCompactionStrategy'],
+          ['max_threshold', '32'],
+        ]),
+        compression: new Map([
+          ['chunk_length_in_kb', '16'],
+          ['class', 'org.apache.cassandra.io.compress.LZ4Compressor'],
+        ]),
+        caching: new Map([
+          ['keys', 'ALL'],
+          ['rows_per_partition', 'NONE'],
+        ]),
+      }),
+    ).toEqual({
+      comment: "Customer's orders",
+      defaultTimeToLive: 0,
+      gcGraceSeconds: 864000,
+      compaction: 'SizeTieredCompactionStrategy',
+      compression: 'LZ4Compressor',
+      caching: { keys: 'ALL', rowsPerPartition: 'NONE' },
+    });
+  });
+
+  it('reads compression turned off, a number of cached rows, and what it cannot read as null', () => {
+    expect(
+      toTableOptions({
+        comment: '',
+        default_time_to_live: 3600,
+        gc_grace_seconds: 0,
+        compaction: {},
+        compression: { enabled: 'false' },
+        caching: { keys: 'NONE', rows_per_partition: '100' },
+      }),
+    ).toMatchObject({ defaultTimeToLive: 3600, compaction: null, compression: 'none', caching: { keys: 'NONE', rowsPerPartition: 100 } });
+    expect(toTableOptions({ caching: { keys: 'ALL', rows_per_partition: 'SOME' } })).toMatchObject({
+      comment: '',
+      compression: null,
+      caching: null,
+    });
   });
 });

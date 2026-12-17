@@ -8,7 +8,8 @@
  *   GET /keyspaces/:ks/tables               → ApiOk<TableList>: tables and materialized views
  *   POST /keyspaces/:ks/tables              → CREATE TABLE; ApiOk<{ table }>
  *   GET /keyspaces/:ks/tables/:t            → ApiOk<TableSchema>, with the table's indexes and views
- *                                             (and `view`, its definition, when :t is a materialized view)
+ *                                             (and `view`, its definition, when :t is a materialized view;
+ *                                             `options`, the current table options, when it is a table)
  *   GET /keyspaces/:ks/objects              → ApiOk<KeyspaceObjects>: replication, views, types (with the
  *                                             tables using them), functions, aggregates
  *   GET /keyspaces/:ks/cql                  → ApiOk<SchemaCql>, the CREATE KEYSPACE statement
@@ -64,7 +65,13 @@ import type {
 } from '@kassandra/shared';
 import { buildCreateKeyspaceCql } from '../cassandra/keyspace.js';
 import { describeKeyspace, describeTable } from '../cassandra/describe.js';
-import { getKeyspaceObjects, getTableIndexes, getViewNames, getViewsOf } from '../cassandra/schemaObjects.js';
+import {
+  getKeyspaceObjects,
+  getTableIndexes,
+  getTableOptions,
+  getViewNames,
+  getViewsOf,
+} from '../cassandra/schemaObjects.js';
 import { requireSession, requireWritableSession } from '../cassandra/state.js';
 import { runSchemaChange } from '../cassandra/schemaChange.js';
 import {
@@ -169,12 +176,16 @@ schemaRouter.get(
       const ctx = requireSession();
       const keyspace = requireStringParam(req, 'keyspace');
       const table = requireStringParam(req, 'table');
-      const [schema, indexes, { views, view }] = await Promise.all([
+      const [schema, indexes, { views, view }, options] = await Promise.all([
         getTableSchema(ctx.client, keyspace, table),
         getTableIndexes(ctx.client, keyspace, table),
         getViewsOf(ctx.client, keyspace, table),
+        getTableOptions(ctx.client, keyspace, table),
       ]);
-      res.json({ ok: true, data: { ...schema, indexes, views, ...(view ? { view } : {}) } });
+      res.json({
+        ok: true,
+        data: { ...schema, indexes, views, ...(view ? { view } : {}), ...(options ? { options } : {}) },
+      });
     } catch (err) {
       next(err);
     }

@@ -19,6 +19,15 @@ import type {
 } from '@kassandra/shared';
 import { createTable } from '../../api/schema.js';
 import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
+import {
+  COMPACTION_OPTIONS,
+  COMPRESSION_OPTIONS,
+  ELEM_OPTIONS,
+  NO_OPTION,
+  TYPE_OPTIONS,
+  columnType,
+  inputClass,
+} from './tableForm.js';
 import { useSelection } from '../../state/selection.js';
 import { useEnterToConfirm } from '../../utils/useEnterToConfirm.js';
 
@@ -43,39 +52,6 @@ interface ColumnRow {
 const DOCS_URL =
   'https://docs.datastax.com/en/cql-oss/3.3/cql/cql_reference/cqlCreateTable.html';
 
-const SCALARS: [string, string][] = [
-  ['text', 'UTF-8 string'],
-  ['int', '32-bit signed integer'],
-  ['bigint', '64-bit signed integer'],
-  ['smallint', '16-bit signed integer'],
-  ['tinyint', '8-bit signed integer'],
-  ['varint', 'Arbitrary-precision integer'],
-  ['decimal', 'Variable-precision decimal'],
-  ['double', '64-bit floating point'],
-  ['float', '32-bit floating point'],
-  ['boolean', 'true or false'],
-  ['uuid', 'Type 1 or 4 UUID'],
-  ['timeuuid', 'Type 1 UUID, sortable by time'],
-  ['timestamp', 'Date and time, millisecond precision'],
-  ['date', 'Calendar date'],
-  ['time', 'Time of day, nanosecond precision'],
-  ['duration', 'Months, days and nanoseconds'],
-  ['inet', 'IPv4 or IPv6 address'],
-  ['blob', 'Arbitrary bytes'],
-  ['ascii', 'ASCII string'],
-  ['counter', 'Distributed counter (counter tables only)'],
-];
-const TYPE_OPTIONS: DropdownOption<string>[] = [
-  ...SCALARS.map(([value, helperText]) => ({ value, label: value, helperText })),
-  { value: 'list', label: 'list', helperText: 'Ordered collection, duplicates allowed' },
-  { value: 'set', label: 'set', helperText: 'Unordered collection of unique values' },
-  { value: 'map', label: 'map', helperText: 'Key/value pairs' },
-];
-// Element types allowed inside collections (counter is not).
-const ELEM_OPTIONS = TYPE_OPTIONS.filter(
-  (o) => !['counter', 'list', 'set', 'map'].includes(o.value),
-);
-
 const KIND_OPTIONS: DropdownOption<ColumnKind>[] = [
   { value: 'partition_key', label: 'Partition key', helperText: 'Decides which nodes store the row' },
   { value: 'clustering', label: 'Clustering', helperText: 'Sorts rows within a partition' },
@@ -88,24 +64,6 @@ const ORDER_OPTIONS: DropdownOption<ClusteringOrder>[] = [
   { value: 'DESC', label: 'DESC', helperText: 'Largest first' },
 ];
 
-const NO_OPTION = 'default';
-const COMPACTION_OPTIONS: DropdownOption<string>[] = [
-  { value: NO_OPTION, label: 'Default', helperText: 'Server default (SizeTieredCompactionStrategy)' },
-  { value: 'SizeTieredCompactionStrategy', label: 'SizeTiered', helperText: 'Write-heavy workloads' },
-  { value: 'LeveledCompactionStrategy', label: 'Leveled', helperText: 'Read-heavy workloads, more I/O' },
-  { value: 'TimeWindowCompactionStrategy', label: 'TimeWindow', helperText: 'Time series with TTL' },
-];
-const COMPRESSION_OPTIONS: DropdownOption<string>[] = [
-  { value: NO_OPTION, label: 'Default', helperText: 'Server default (LZ4)' },
-  { value: 'LZ4Compressor', label: 'LZ4', helperText: 'Fast, moderate ratio' },
-  { value: 'SnappyCompressor', label: 'Snappy', helperText: 'Fast, similar to LZ4' },
-  { value: 'DeflateCompressor', label: 'Deflate', helperText: 'Best ratio, slower' },
-  { value: 'none', label: 'None', helperText: 'Disable compression' },
-];
-
-const inputClass =
-  'w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20';
-
 const newRow = (kind: ColumnKind = 'regular'): ColumnRow => ({
   name: '',
   kind,
@@ -115,13 +73,6 @@ const newRow = (kind: ColumnKind = 'regular'): ColumnRow => ({
   frozen: false,
   order: 'ASC',
 });
-
-function rowType(r: ColumnRow): string {
-  let t = r.base;
-  if (r.base === 'list' || r.base === 'set') t = `${r.base}<${r.elem}>`;
-  if (r.base === 'map') t = `map<${r.elem}, ${r.value}>`;
-  return r.frozen && t !== r.base ? `frozen<${t}>` : t;
-}
 
 function optionalInt(s: string): number | undefined {
   return s.trim() === '' ? undefined : Number(s);
@@ -147,7 +98,7 @@ export function CreateTableDialog({ open, keyspace, onClose }: Props) {
     ifNotExists,
     columns: rows.map((r) => ({
       name: r.name.trim(),
-      type: rowType(r),
+      type: columnType(r),
       kind: r.kind,
       ...(r.kind === 'clustering' ? { order: r.order } : {}),
     })),

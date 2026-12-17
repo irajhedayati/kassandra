@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import type { IndexInfo, TableSchema, ViewInfo } from '@kassandra/shared';
-import { mockApi, ok, renderWithProviders, screen, within } from '../../test/index.js';
+import { connectionStatus, mockApi, ok, renderWithProviders, screen, within } from '../../test/index.js';
 import { useSelection } from '../../state/selection.js';
 import { TableInfo } from './TableInfo.js';
 
@@ -58,6 +58,7 @@ const render = (schema: TableSchema, onBrowse?: (view: string) => void) => {
   mockApi({
     [`GET /api/schema/keyspaces/shop/tables/${schema.table_name}`]: ok(schema),
     [`GET /api/metadata/shop/${schema.table_name}`]: ok({}),
+    'GET /api/profiles/status': ok(connectionStatus()),
   });
   return renderWithProviders(<TableInfo keyspace="shop" table={schema.table_name} onBrowse={onBrowse} />);
 };

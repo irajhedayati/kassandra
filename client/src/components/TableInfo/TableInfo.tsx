@@ -4,7 +4,8 @@
  * and its indexes and the materialized views built on it are listed after the
  * columns (a view opens in the data browser through `onBrowse`). For a
  * materialized view it shows the base table (a link that selects it) and the
- * view's WHERE clause instead.
+ * view's WHERE clause instead. Alter table opens AlterTableDialog, except for
+ * read-only profiles, views and system keyspaces (which the server refuses).
  *
  * Edits are held in local draft state and only persisted when the user
  * clicks Save; Cancel discards them and reverts to the last saved metadata.
@@ -19,7 +20,7 @@ import type {
   MapSchemaEntry,
   TableSchema,
 } from '@kassandra/shared';
-import { isTextLikeOrTextList, primitiveListElementType, rootCqlType } from '@kassandra/shared';
+import { isSystemKeyspace, isTextLikeOrTextList, primitiveListElementType, rootCqlType } from '@kassandra/shared';
 import { apiGet } from '../../api/client.js';
 import {
   getMetadata,
@@ -29,6 +30,8 @@ import {
 import { MapSchemaEditor } from '../Dialogs/MapSchemaEditor.js';
 import { ImportSchemaDialog } from '../Dialogs/ImportSchemaDialog.js';
 import { ShowCqlDialog } from '../Dialogs/ShowCqlDialog.js';
+import { AlterTableDialog } from '../Dialogs/AlterTableDialog.js';
+import { useConnectionStatus } from '../../state/connection.js';
 import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
 import { useSelection } from '../../state/selection.js';
 import { IndexedMarker, TableIndexes, TableViews, indexedColumns } from './IndexesAndViews.js';
@@ -89,6 +92,8 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
   const [mapEditor, setMapEditor] = useState<MapEditorTarget | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [cqlOpen, setCqlOpen] = useState(false);
+  const [alterOpen, setAlterOpen] = useState(false);
+  const readOnly = !!useConnectionStatus().data?.readOnly;
   const [enumDrafts, setEnumDrafts] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<Record<string, ColumnMetadata>>({});
   const draftKeyRef = useRef<string | null>(null);
@@ -230,6 +235,7 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
   };
 
   const view = schemaQuery.data.view ?? null;
+  const canAlter = !readOnly && !view && !isSystemKeyspace(keyspace);
   const indexes = schemaQuery.data.indexes ?? [];
   const indexesByColumn = indexedColumns(indexes);
 
@@ -250,6 +256,16 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
           >
             Show CQL
           </button>
+          {canAlter && (
+            <button
+              type="button"
+              onClick={() => setAlterOpen(true)}
+              title="Add, drop or rename columns, or change the table options"
+              className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+            >
+              Alter table
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -448,6 +464,9 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
         }
       />
       <ShowCqlDialog target={cqlOpen ? { keyspace, table } : null} onClose={() => setCqlOpen(false)} />
+      {canAlter && alterOpen && (
+        <AlterTableDialog open schema={schemaQuery.data} onClose={() => setAlterOpen(false)} />
+      )}
     </div>
   );
 }
