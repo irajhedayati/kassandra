@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import type { KeyspaceObjects } from '@kassandra/shared';
-import { apiError, mockApi, ok, renderWithProviders, screen, waitFor, within } from '../../test/index.js';
+import { apiError, connectionStatus, mockApi, ok, renderWithProviders, screen, waitFor, within } from '../../test/index.js';
 import { KeyspacePanel } from './KeyspacePanel.js';
 
 vi.mock('@monaco-editor/react', () => import('../../test/monaco.js'));
@@ -74,7 +74,10 @@ const objects = (overrides: Partial<KeyspaceObjects> = {}): KeyspaceObjects => (
 });
 
 const render = (data: KeyspaceObjects = objects()) => {
-  const api = mockApi({ 'GET /api/schema/keyspaces/shop/objects': ok(data) });
+  const api = mockApi({
+    'GET /api/schema/keyspaces/shop/objects': ok(data),
+    'GET /api/profiles/status': ok(connectionStatus()),
+  });
   return { api, ...renderWithProviders(<KeyspacePanel keyspace="shop" onClose={() => {}} />) };
 };
 
@@ -184,7 +187,10 @@ describe('KeyspacePanel', () => {
   });
 
   it('shows the error when the keyspace cannot be read', async () => {
-    mockApi({ 'GET /api/schema/keyspaces/shop/objects': apiError('Keyspace shop not found.', 404) });
+    mockApi({
+      'GET /api/schema/keyspaces/shop/objects': apiError('Keyspace shop not found.', 404),
+      'GET /api/profiles/status': ok(connectionStatus()),
+    });
     renderWithProviders(<KeyspacePanel keyspace="shop" onClose={() => {}} />);
     expect(await screen.findByText('Failed to load the keyspace: Keyspace shop not found.')).toBeInTheDocument();
   });
