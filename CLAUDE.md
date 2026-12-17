@@ -158,7 +158,11 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `components/KeyspaceInfo/`; `KeyspacePanel`, opened from the info button next to the keyspace in the header and
   shown in the main pane until the selection changes: replication, types (with the tables using them), functions
   (body in a read-only Monaco view) and aggregates from `GET /api/schema/keyspaces/:ks/objects`, each with Show CQL
-  (`ShowCqlDialog` also takes a `{ name, cql }` target) and Copy.
+  (`ShowCqlDialog` also takes a `{ name, cql }` target) and Copy. **Alter keyspace** (not for read-only profiles or
+  system keyspaces) opens `Dialogs/AlterKeyspaceDialog.tsx`, filled in with the current replication and durable
+  writes, sending only what changed, and saying what the cluster needs after a replication change (repair, rebuild
+  for a new datacenter, cleanup). `Dialogs/ReplicationFields.tsx` holds the replication controls it shares with the
+  create keyspace dialog.
 - `components/Configuration/`; Configuration page (config location); shown instead of the app on the first run, and from
   the gear in the sidebar footer.
 - `components/CqlEditor/`; Monaco-based raw CQL editor. The **Enable Tracing** switch (a checkbox item in the ⋯ menu

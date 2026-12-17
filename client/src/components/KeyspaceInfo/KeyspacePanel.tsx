@@ -4,7 +4,9 @@
  * type, language, body in a read-only editor) and aggregates (state and final
  * functions, state type, initial condition). Each object has Show CQL (its
  * CREATE statement in the Show CQL dialog) and Copy; the keyspace as a whole
- * has Show CQL too. Sections without objects say so.
+ * has Show CQL too, and Alter keyspace (replication, durable writes) unless
+ * the profile is read-only or the keyspace is a system one. Sections without
+ * objects say so.
  *
  * Shown in the main pane instead of the table (see App.tsx), from the info
  * button next to the keyspace in the header.
@@ -12,10 +14,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Editor from '@monaco-editor/react';
-import type { AggregateInfo, FunctionInfo, KeyspaceObjects, UserTypeInfo } from '@kassandra/shared';
+import { isSystemKeyspace, type AggregateInfo, type FunctionInfo, type KeyspaceObjects, type UserTypeInfo } from '@kassandra/shared';
 import { getKeyspaceObjects } from '../../api/schema.js';
 import { useMonacoTheme } from '../../state/appearance.js';
 import { ShowCqlDialog, type ShowCqlTarget } from '../Dialogs/ShowCqlDialog.js';
+import { AlterKeyspaceDialog } from '../Dialogs/AlterKeyspaceDialog.js';
+import { useConnectionStatus } from '../../state/connection.js';
 
 interface Props {
   keyspace: string;
@@ -24,6 +28,9 @@ interface Props {
 
 export function KeyspacePanel({ keyspace, onClose }: Props) {
   const [cqlTarget, setCqlTarget] = useState<ShowCqlTarget | null>(null);
+  const [alterOpen, setAlterOpen] = useState(false);
+  const readOnly = !!useConnectionStatus().data?.readOnly;
+  const canAlter = !readOnly && !isSystemKeyspace(keyspace);
   const query = useQuery<KeyspaceObjects>({
     queryKey: ['schema', 'objects', keyspace],
     queryFn: () => getKeyspaceObjects(keyspace),
@@ -45,6 +52,16 @@ export function KeyspacePanel({ keyspace, onClose }: Props) {
           >
             Show CQL
           </button>
+          {canAlter && query.data && (
+            <button
+              type="button"
+              onClick={() => setAlterOpen(true)}
+              title="Change the replication or durable writes"
+              className={BUTTON_CLASS}
+            >
+              Alter keyspace
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -85,6 +102,15 @@ export function KeyspacePanel({ keyspace, onClose }: Props) {
       )}
 
       <ShowCqlDialog target={cqlTarget} onClose={() => setCqlTarget(null)} />
+      {canAlter && alterOpen && query.data && (
+        <AlterKeyspaceDialog
+          open
+          keyspace={keyspace}
+          replication={query.data.replication}
+          durableWrites={query.data.durableWrites}
+          onClose={() => setAlterOpen(false)}
+        />
+      )}
     </section>
   );
 }

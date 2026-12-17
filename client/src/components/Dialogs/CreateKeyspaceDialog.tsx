@@ -5,14 +5,13 @@
  * The "?" button toggles an inline guide explaining each option.
  */
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faCircleQuestion, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
-import type { CreateKeyspaceRequest, ReplicationStrategy } from '@kassandra/shared';
+import { faCircleQuestion } from '@fortawesome/free-solid-svg-icons';
+import type { CreateKeyspaceRequest } from '@kassandra/shared';
 import { createKeyspace } from '../../api/schema.js';
-import { listDatacenters } from '../../api/connection.js';
-import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
 import { useSelection } from '../../state/selection.js';
+import { ReplicationFields, toReplicationSettings, type ReplicationDraft } from './ReplicationFields.js';
 import { useEnterToConfirm } from '../../utils/useEnterToConfirm.js';
 
 interface Props {
@@ -20,27 +19,15 @@ interface Props {
   onClose: () => void;
 }
 
-interface DcRow {
-  name: string;
-  replicas: number;
-}
-
 const DOCS_URL =
   'https://docs.datastax.com/en/cql-oss/3.3/cql/cql_reference/cqlCreateKeyspace.html';
 const NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,47}$/;
 
-const STRATEGY_OPTIONS: DropdownOption<ReplicationStrategy>[] = [
-  {
-    value: 'SimpleStrategy',
-    label: 'SimpleStrategy',
-    helperText: 'One replication factor for the whole cluster; development or single datacenter',
-  },
-  {
-    value: 'NetworkTopologyStrategy',
-    label: 'NetworkTopologyStrategy',
-    helperText: 'Replicas per datacenter; recommended for production',
-  },
-];
+const NEW_REPLICATION: ReplicationDraft = {
+  strategy: 'SimpleStrategy',
+  replicationFactor: 1,
+  dcs: [{ name: '', replicas: 3 }],
+};
 
 const inputClass =
   'w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20';
@@ -49,32 +36,16 @@ export function CreateKeyspaceDialog({ open, onClose }: Props) {
   const queryClient = useQueryClient();
   const { setKeyspace } = useSelection();
   const [name, setName] = useState('');
-  const [strategy, setStrategy] = useState<ReplicationStrategy>('SimpleStrategy');
-  const [replicationFactor, setReplicationFactor] = useState(1);
-  const [dcs, setDcs] = useState<DcRow[]>([{ name: '', replicas: 3 }]);
+  const [replication, setReplication] = useState<ReplicationDraft>(NEW_REPLICATION);
+  const { strategy, replicationFactor, dcs } = replication;
   const [durableWrites, setDurableWrites] = useState(true);
   const [ifNotExists, setIfNotExists] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const datacentersQuery = useQuery({
-    queryKey: ['connection', 'datacenters'],
-    queryFn: listDatacenters,
-    enabled: open,
-    retry: false,
-  });
-  const knownDcs = datacentersQuery.data?.datacenters ?? [];
-
   const request: CreateKeyspaceRequest = {
     name: name.trim(),
-    strategy,
-    ...(strategy === 'SimpleStrategy'
-      ? { replicationFactor }
-      : {
-          datacenters: Object.fromEntries(
-            dcs.filter((d) => d.name.trim()).map((d) => [d.name.trim(), d.replicas]),
-          ),
-        }),
+    ...toReplicationSettings(replication),
     durableWrites,
     ifNotExists,
   };
@@ -91,19 +62,13 @@ export function CreateKeyspaceDialog({ open, onClose }: Props) {
 
   function handleClose() {
     setName('');
-    setStrategy('SimpleStrategy');
-    setReplicationFactor(1);
-    setDcs([{ name: '', replicas: 3 }]);
+    setReplication(NEW_REPLICATION);
     setDurableWrites(true);
     setIfNotExists(false);
     setShowHelp(false);
     setError(null);
     mutation.reset();
     onClose();
-  }
-
-  function updateDc(i: number, patch: Partial<DcRow>) {
-    setDcs((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   }
 
   const nameValid = NAME_PATTERN.test(request.name);
@@ -214,81 +179,7 @@ export function CreateKeyspaceDialog({ open, onClose }: Props) {
             )}
           </div>
 
-          <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">
-              Replication strategy
-            </label>
-            <OptionDropdown
-              label="Replication strategy"
-              value={strategy}
-              options={STRATEGY_OPTIONS}
-              onChange={setStrategy}
-              buttonClassName="w-full px-3 py-2"
-              listClassName="w-auto"
-            />
-          </div>
-
-          {strategy === 'SimpleStrategy' ? (
-            <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">
-                Replication factor
-              </label>
-              <input
-                type="number"
-                min={1}
-                className={inputClass}
-                value={replicationFactor}
-                onChange={(e) => setReplicationFactor(Number(e.target.value))}
-              />
-            </div>
-          ) : (
-            <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">
-                Replicas per datacenter
-              </label>
-              <datalist id="kassandra-keyspace-dcs">
-                {knownDcs.map((dc) => (
-                  <option key={dc} value={dc} />
-                ))}
-              </datalist>
-              <div className="space-y-2">
-                {dcs.map((row, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <input
-                      className={inputClass}
-                      list="kassandra-keyspace-dcs"
-                      placeholder="datacenter name"
-                      value={row.name}
-                      onChange={(e) => updateDc(i, { name: e.target.value })}
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      className={`${inputClass} w-24`}
-                      value={row.replicas}
-                      onChange={(e) => updateDc(i, { replicas: Number(e.target.value) })}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setDcs((rows) => rows.filter((_, idx) => idx !== i))}
-                      disabled={dcs.length === 1}
-                      aria-label="Remove datacenter"
-                      className="text-slate-400 hover:text-red-600 disabled:opacity-40"
-                    >
-                      <FontAwesomeIcon icon={faTrash} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => setDcs((rows) => [...rows, { name: '', replicas: 3 }])}
-                className="mt-2 flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline"
-              >
-                <FontAwesomeIcon icon={faPlus} /> Add datacenter
-              </button>
-            </div>
-          )}
+          <ReplicationFields draft={replication} onChange={setReplication} enabled={open} />
 
           <div className="space-y-2">
             <label className="flex items-center gap-2 text-sm text-slate-700">
