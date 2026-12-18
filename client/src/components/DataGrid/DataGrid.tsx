@@ -31,11 +31,14 @@ import type {
   FilterOperator,
   MapSchemaEntry,
   CellMeta,
+  CqlTypeNode,
   QueryResult,
   Row,
   RowMeta,
 } from '@kassandra/shared';
-import { rootCqlType, supportsTtlWritetime, withMetaColumns } from '@kassandra/shared';
+import { parseCqlType, rootCqlType, supportsTtlWritetime, withMetaColumns } from '@kassandra/shared';
+import { containsStructured, formatStructuredValue } from '../../utils/format.js';
+import { useUdtTypes } from '../../state/udtTypes.js';
 import { readRows } from '../../api/data.js';
 import { getSchema } from '../../api/schema.js';
 import { getMetadata } from '../../api/metadata.js';
@@ -113,6 +116,13 @@ export function DataGrid({ keyspace, table }: Props) {
     queryKey: ['metadata', keyspace, table],
     queryFn: () => getMetadata(keyspace, table),
   });
+
+  // Each column's type tree, for showing UDTs and tuples (the keyspace's types load only when a column names a UDT).
+  const { types: udtTypes } = useUdtTypes(schemaQuery.data);
+  const nodes = useMemo(
+    () => new Map((schemaQuery.data?.columns ?? []).map((c) => [c.name, parseCqlType(c.cql_type, udtTypes)])),
+    [schemaQuery.data, udtTypes],
+  );
 
   // Columns Cassandra keeps a TTL / write time for; without any, the toggle is off.
   const metaColumns = useMemo(
@@ -199,12 +209,12 @@ export function DataGrid({ keyspace, table }: Props) {
         </span>
       ),
       cell: ({ getValue, row }) => {
-        const content = renderCell(col, getValue() as CqlValue, metadata[col.name]);
+        const content = renderCell(col, getValue() as CqlValue, metadata[col.name], nodes.get(col.name));
         const cellMeta = withMeta ? metaOf(row.original)?.[col.name] : undefined;
         return cellMeta ? <CellWithMeta meta={cellMeta}>{content}</CellWithMeta> : content;
       },
     }));
-  }, [visibleColumns, withMeta, metaOf]);
+  }, [visibleColumns, withMeta, metaOf, nodes]);
 
   const rows = dataQuery.data?.rows ?? [];
 
@@ -721,10 +731,13 @@ function renderCell(
   col: ColumnInfo,
   value: CqlValue,
   metadata: ColumnMetadata | undefined,
+  node: CqlTypeNode | undefined,
 ): ReactNode {
   if (value === null || value === undefined) {
     return <span className="text-slate-400">null</span>;
   }
+  // UDTs and tuples (also inside collections), as cqlsh shows them.
+  if (node && containsStructured(node)) return formatStructuredValue(node, value);
   const root = rootCqlType(col.cql_type);
   const isMap = root === 'map';
   const displayJson = metadata?.display_type === 'JSON';

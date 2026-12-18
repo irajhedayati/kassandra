@@ -4,6 +4,7 @@ import { getMetadata } from '../../api/metadata.js';
 import { useCqlDraft } from '../../state/cqlDraft.js';
 import { buildInsertCql } from '../../utils/cqlLiteral.js';
 import { DynamicForm } from './DynamicForm.js';
+import { useUdtTypes } from '../../state/udtTypes.js';
 import { useState } from 'react';
 
 interface Props {
@@ -33,6 +34,8 @@ export function InsertForm(props: Props) {
     queryKey: ['metadata', keyspace, table],
     queryFn: () => getMetadata(keyspace, table),
   });
+  // UDT columns are written with their fields' types.
+  const { types } = useUdtTypes(schemaQuery.data);
 
   if (schemaQuery.isLoading) {
     return <div className="text-sm text-slate-500">Loading schema…</div>;
@@ -65,7 +68,7 @@ export function InsertForm(props: Props) {
         submitLabel="Generate CQL"
         onCancel={onCancel}
         onSubmit={(values) => {
-          const cql = buildInsertCql(schema.keyspace, schema.table_name, schema.columns, values);
+          const cql = buildInsertCql(schema.keyspace, schema.table_name, schema.columns, values, types);
           pushQuery(cql);
           setInfoMessage('INSERT statement sent to the CQL editor below; review and execute it there.');
         }}

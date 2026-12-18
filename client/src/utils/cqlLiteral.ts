@@ -1,5 +1,5 @@
-import { isCqlReservedWord, mapKeyValueTypes, rootCqlType } from '@kassandra/shared';
-import type { FilterCondition } from '@kassandra/shared';
+import { isCqlReservedWord, mapKeyValueTypes, parseCqlType, rootCqlType } from '@kassandra/shared';
+import type { CqlTypeNode, FilterCondition, UdtDefinition } from '@kassandra/shared';
 
 const NUMERIC_TYPES = new Set([
   'tinyint',
@@ -47,53 +47,84 @@ function jsonValueToCqlLiteral(value: unknown): string {
   return String(value);
 }
 
-/**
- * Render a column value (either a raw form string or an already-typed value
- * from a fetched row) as a CQL literal, based on the column's CQL type.
- */
-export function valueToCqlLiteral(value: unknown, cqlType: string): string {
-  if (value === null || value === undefined) return 'null';
-  const root = rootCqlType(unwrapFrozen(cqlType));
-
-  if (root === 'list' || root === 'set' || root === 'tuple') {
-    const arr = typeof value === 'string' ? safeJsonParse(value) : value;
-    if (Array.isArray(arr)) {
-      const items = arr.map(jsonValueToCqlLiteral).join(', ');
-      return root === 'tuple' ? `(${items})` : `[${items}]`;
-    }
-  }
-
-  if (root === 'map') {
-    const obj = typeof value === 'string' ? safeJsonParse(value) : value;
-    if (obj && typeof obj === 'object') return jsonValueToCqlLiteral(obj);
-  }
-
+/** A value of a native type as a CQL literal. */
+function scalarLiteral(value: unknown, root: string): string {
   if (root === 'boolean') {
     if (typeof value === 'boolean') return value ? 'true' : 'false';
     return String(value).toLowerCase() === 'true' ? 'true' : 'false';
   }
-
-  if (NUMERIC_TYPES.has(root)) {
-    return String(value);
-  }
-
-  if (root === 'uuid' || root === 'timeuuid') {
-    return String(value);
-  }
-
-  if (root === 'blob') {
-    const hex = String(value).replace(/^0x/i, '');
-    return `0x${hex}`;
-  }
-
-  if (root === 'json') {
-    const parsed = typeof value === 'string' ? safeJsonParse(value) : value;
-    if (parsed !== undefined) return jsonValueToCqlLiteral(parsed);
-  }
-
+  if (NUMERIC_TYPES.has(root)) return String(value);
+  if (root === 'uuid' || root === 'timeuuid') return String(value);
+  if (root === 'blob') return `0x${String(value).replace(/^0x/i, '')}`;
   // text, varchar, ascii, inet, date, time, timestamp, duration, and any
   // unrecognized type: quoted string literal.
-  return quoteCqlString(String(value));
+  return quoteCqlString(typeof value === 'string' ? value : typeof value === 'object' ? JSON.stringify(value) : String(value));
+}
+
+/**
+ * A decoded value (as the server sends a row, or as the form's JSON holds
+ * it) of type `node` as a CQL literal: `[a, b]` for a list, `{a, b}` for a
+ * set, `{k: v}` for a map, `(a, b)` for a tuple and `{field: v}` for a UDT
+ * (field names quoted when needed), each part written for its own type.
+ */
+function nodeLiteral(node: CqlTypeNode, value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  switch (node.kind) {
+    case 'primitive':
+      return scalarLiteral(value, node.name);
+    case 'list':
+    case 'set': {
+      const items = (Array.isArray(value) ? value : [value]).map((v) => nodeLiteral(node.element, v)).join(', ');
+      return node.kind === 'list' ? `[${items}]` : `{${items}}`;
+    }
+    case 'map': {
+      if (typeof value !== 'object' || Array.isArray(value)) return jsonValueToCqlLiteral(value);
+      const entries = Object.entries(value as Record<string, unknown>).map(
+        // JSON keys are strings; a key of a structured type is written from its JSON.
+        ([k, v]) => `${nodeLiteral(node.key, node.key.kind === 'primitive' ? k : (safeJsonParse(k) ?? k))}: ${nodeLiteral(node.value, v)}`,
+      );
+      return `{${entries.join(', ')}}`;
+    }
+    case 'tuple': {
+      const items = Array.isArray(value) ? value : [value];
+      return `(${node.elements.map((e, i) => nodeLiteral(e, items[i])).join(', ')})`;
+    }
+    case 'udt': {
+      if (typeof value !== 'object' || Array.isArray(value)) return jsonValueToCqlLiteral(value);
+      const obj = value as Record<string, unknown>;
+      const fields = node.fields
+        .filter((f) => f.name in obj)
+        .map((f) => `${cqlIdent(f.name)}: ${nodeLiteral(f.type, obj[f.name])}`);
+      return `{${fields.join(', ')}}`;
+    }
+    case 'unknown':
+      // A type Kassandra can't resolve: an object is most likely a UDT, an array a list or vector.
+      if (Array.isArray(value)) return `[${value.map((v) => nodeLiteral(node, v)).join(', ')}]`;
+      if (typeof value === 'object') {
+        return `{${Object.entries(value as Record<string, unknown>)
+          .map(([k, v]) => `${cqlIdent(k)}: ${nodeLiteral(node, v)}`)
+          .join(', ')}}`;
+      }
+      return jsonValueToCqlLiteral(value);
+  }
+}
+
+/**
+ * Render a column value (either a raw form string or an already-typed value
+ * from a fetched row) as a CQL literal, based on the column's CQL type.
+ * Collections, tuples and UDTs (given as JSON text or decoded) are written
+ * from the type tree; `types` (the keyspace's UDTs) resolves UDT names, and a
+ * UDT it doesn't define is written from its JSON.
+ */
+export function valueToCqlLiteral(value: unknown, cqlType: string, types: readonly UdtDefinition[] = []): string {
+  if (value === null || value === undefined) return 'null';
+  const node = parseCqlType(cqlType, types);
+  if (node.kind === 'primitive') return scalarLiteral(value, node.name);
+  if (typeof value !== 'string') return nodeLiteral(node, value);
+  const parsed = safeJsonParse(value);
+  // Text that isn't JSON (or JSON text for a type Kassandra can't resolve): a quoted string, as before.
+  if (parsed === undefined || (node.kind === 'unknown' && typeof parsed !== 'object')) return quoteCqlString(value);
+  return nodeLiteral(node, parsed);
 }
 
 interface ColumnLike {
@@ -123,6 +154,7 @@ export function buildInsertCql(
   tableName: string,
   columns: ColumnLike[],
   values: Record<string, string>,
+  types: readonly UdtDefinition[] = [],
 ): string {
   const entries = columns.filter((col) => {
     const v = values[col.name];
@@ -136,15 +168,25 @@ export function buildInsertCql(
       if (v === undefined || v === '') {
         return UUID_GENERATOR_FN[rootCqlType(unwrapFrozen(col.cql_type))];
       }
-      return valueToCqlLiteral(v, col.cql_type);
+      return valueToCqlLiteral(v, col.cql_type, types);
     })
     .join(', ');
   return `INSERT INTO ${keyspace}.${tableName} (${colList})\nVALUES (${valList});`;
 }
 
+export interface UpdateCqlOptions {
+  /** The keyspace's UDTs, to write UDT values. */
+  types?: readonly UdtDefinition[];
+  /**
+   * Fields of non-frozen UDT columns to set one by one (`SET addr.street = ...`),
+   * leaving the other fields as they are: column → field → decoded value.
+   */
+  fieldUpdates?: Record<string, Record<string, unknown>>;
+}
+
 /** Build `UPDATE ks.table SET ... WHERE ...;` (plus a `DELETE` for removed
  * map entries, if any) from typed key values, raw scalar update strings,
- * and per-map-column key diffs.
+ * per-map-column key diffs and per-field UDT updates.
  */
 export function buildUpdateCql(
   keyspace: string,
@@ -153,15 +195,24 @@ export function buildUpdateCql(
   keys: Record<string, unknown>,
   updates: Record<string, unknown>,
   mapDiffs: Record<string, { set: Record<string, string>; deleted: string[] }> = {},
+  { types = [], fieldUpdates = {} }: UpdateCqlOptions = {},
 ): string {
   const typeOf = (name: string) => columns.find((c) => c.name === name)?.cql_type ?? 'text';
   const whereClause = Object.entries(keys)
-    .map(([name, v]) => `${name} = ${valueToCqlLiteral(v, typeOf(name))}`)
+    .map(([name, v]) => `${name} = ${valueToCqlLiteral(v, typeOf(name), types)}`)
     .join(' AND ');
 
   const setParts = Object.entries(updates).map(
-    ([name, v]) => `${name} = ${valueToCqlLiteral(v, typeOf(name))}`,
+    ([name, v]) => `${name} = ${valueToCqlLiteral(v, typeOf(name), types)}`,
   );
+  for (const [name, fields] of Object.entries(fieldUpdates)) {
+    const node = parseCqlType(typeOf(name), types);
+    if (node.kind !== 'udt') continue;
+    for (const [field, v] of Object.entries(fields)) {
+      const type = node.fields.find((f) => f.name === field)?.type;
+      if (type) setParts.push(`${name}.${cqlIdent(field)} = ${nodeLiteral(type, v)}`);
+    }
+  }
   const deleteTargets: string[] = [];
 
   for (const [name, diff] of Object.entries(mapDiffs)) {
@@ -169,13 +220,13 @@ export function buildUpdateCql(
     const setEntries = Object.entries(diff.set);
     if (setEntries.length > 0) {
       const literalEntries = setEntries
-        .map(([k, v]) => `${valueToCqlLiteral(k, kv.keyType)}: ${valueToCqlLiteral(v, kv.valueType)}`)
+        .map(([k, v]) => `${valueToCqlLiteral(k, kv.keyType, types)}: ${valueToCqlLiteral(v, kv.valueType, types)}`)
         .join(', ');
       // Merge only the changed/added keys; leaves other entries untouched.
       setParts.push(`${name} = ${name} + {${literalEntries}}`);
     }
     for (const k of diff.deleted) {
-      deleteTargets.push(`${name}[${valueToCqlLiteral(k, kv.keyType)}]`);
+      deleteTargets.push(`${name}[${valueToCqlLiteral(k, kv.keyType, types)}]`);
     }
   }
 

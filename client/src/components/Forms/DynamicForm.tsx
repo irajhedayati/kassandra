@@ -1,5 +1,4 @@
 import {type FormEvent, useMemo, useRef, useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
 import {
     type ColumnInfo,
     type ColumnMetadata,
@@ -11,7 +10,7 @@ import {
     type Row,
     type TableSchema,
 } from '@kassandra/shared';
-import {getKeyspaceObjects} from '../../api/schema.js';
+import {useUdtTypes} from '../../state/udtTypes.js';
 import {hasStructuredEditor} from './fields/structured.js';
 import {formatValueForEdit} from '../../utils/format.js';
 import {
@@ -197,25 +196,6 @@ function initialStringValue(column: ColumnInfo, raw: unknown): string {
     return formatValueForEdit(raw, column.cql_type);
 }
 
-/** Whether `node`, or a part of it, names a UDT that wasn't resolved (the keyspace's types are needed). */
-function namesUnknownUdt(node: CqlTypeNode): boolean {
-    switch (node.kind) {
-        case 'unknown':
-            return node.reason.startsWith('Unknown type');
-        case 'list':
-        case 'set':
-            return namesUnknownUdt(node.element);
-        case 'map':
-            return namesUnknownUdt(node.key) || namesUnknownUdt(node.value);
-        case 'tuple':
-            return node.elements.some(namesUnknownUdt);
-        case 'udt':
-            return node.fields.some((f) => namesUnknownUdt(f.type));
-        default:
-            return false;
-    }
-}
-
 /** A UDT the keyspace doesn't define: edited as JSON. */
 const isUnknownUdt = (node: CqlTypeNode | undefined) =>
     node?.kind === 'unknown' && node.reason.startsWith('Unknown type');
@@ -251,7 +231,8 @@ function parseMapObject(raw: string): Record<string, string> {
         if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
             const out: Record<string, string> = {};
             for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-                out[k] = String(v ?? '');
+                // Structured values (tuples, UDTs, collections) stay JSON, so the UPDATE writes them by their type.
+                out[k] = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
             }
             return out;
         }
@@ -292,18 +273,10 @@ export function DynamicForm(props: DynamicFormProps) {
     const ordered = useMemo(() => sortColumns(schema.columns), [schema.columns]);
 
     // UDT columns need the keyspace's types; they are loaded only when a column names one.
-    const needsTypes = useMemo(
-        () => schema.columns.some((c) => namesUnknownUdt(parseCqlType(c.cql_type))),
-        [schema.columns],
-    );
-    const typesQuery = useQuery({
-        queryKey: ['schema', 'objects', schema.keyspace],
-        queryFn: () => getKeyspaceObjects(schema.keyspace),
-        enabled: needsTypes,
-    });
-    const types = typesQuery.data?.types;
+    const udtTypes = useUdtTypes(schema);
+    const {types} = udtTypes;
     const nodes = useMemo(
-        () => new Map(schema.columns.map((c) => [c.name, parseCqlType(c.cql_type, types ?? [])])),
+        () => new Map(schema.columns.map((c) => [c.name, parseCqlType(c.cql_type, types)])),
         [schema.columns, types],
     );
 
@@ -364,7 +337,7 @@ export function DynamicForm(props: DynamicFormProps) {
     const defaultLabel = mode === 'insert' ? 'Insert Record' : 'Update Record';
 
     // Wait for the types, so UDT columns open in their editors (without them: as JSON).
-    if (needsTypes && typesQuery.isPending) {
+    if (udtTypes.pending) {
         return <div className="text-sm text-slate-500">Loading the keyspace's types…</div>;
     }
 
