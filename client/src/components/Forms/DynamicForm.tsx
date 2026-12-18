@@ -1,13 +1,18 @@
 import {type FormEvent, useMemo, useRef, useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {
     type ColumnInfo,
     type ColumnMetadata,
+    type CqlTypeNode,
     getTypeInfo,
+    parseCqlType,
     primitiveListElementType,
     rootCqlType,
     type Row,
     type TableSchema,
 } from '@kassandra/shared';
+import {getKeyspaceObjects} from '../../api/schema.js';
+import {hasStructuredEditor} from './fields/structured.js';
 import {formatValueForEdit} from '../../utils/format.js';
 import {
     BlobHexField,
@@ -24,8 +29,11 @@ import {
     ListField,
     MapField,
     NumberField,
+    StructuredCollectionField,
     TextField,
     TimeField,
+    TupleField,
+    UdtField,
     UuidField,
 } from './fields';
 
@@ -189,11 +197,41 @@ function initialStringValue(column: ColumnInfo, raw: unknown): string {
     return formatValueForEdit(raw, column.cql_type);
 }
 
-function validateCollectionsJson(schema: TableSchema, values: Record<string, string>,): string | null {
+/** Whether `node`, or a part of it, names a UDT that wasn't resolved (the keyspace's types are needed). */
+function namesUnknownUdt(node: CqlTypeNode): boolean {
+    switch (node.kind) {
+        case 'unknown':
+            return node.reason.startsWith('Unknown type');
+        case 'list':
+        case 'set':
+            return namesUnknownUdt(node.element);
+        case 'map':
+            return namesUnknownUdt(node.key) || namesUnknownUdt(node.value);
+        case 'tuple':
+            return node.elements.some(namesUnknownUdt);
+        case 'udt':
+            return node.fields.some((f) => namesUnknownUdt(f.type));
+        default:
+            return false;
+    }
+}
+
+/** A UDT the keyspace doesn't define: edited as JSON. */
+const isUnknownUdt = (node: CqlTypeNode | undefined) =>
+    node?.kind === 'unknown' && node.reason.startsWith('Unknown type');
+
+function validateCollectionsJson(
+    schema: TableSchema,
+    values: Record<string, string>,
+    nodes: Map<string, CqlTypeNode>,
+): string | null {
     for (const col of schema.columns) {
         const root = rootCqlType(col.cql_type);
-        if (root !== 'list' && root !== 'set' && root !== 'map' && root !== 'tuple')
-            continue;
+        const node = nodes.get(col.name);
+        const json =
+            root === 'list' || root === 'set' || root === 'map' || root === 'tuple' || root === 'frozen' ||
+            node?.kind === 'udt' || isUnknownUdt(node);
+        if (!json) continue;
         const v = values[col.name];
         if (!v || !v.trim()) continue;
         try {
@@ -243,11 +281,31 @@ function diffMapValue(oldRaw: string, newRaw: string): MapFieldDiff {
  *  - Renders one widget per column in primary-key-first order.
  *  - In update mode, primary-key fields are disabled.
  *  - Collection fields are edited as JSON text and validated on submit.
+ *  - UDT and tuple columns (and lists, sets and maps of them) get field-by-field
+ *    editors (fields/StructuredField.tsx), with the keyspace's types loaded
+ *    when a column names a UDT; a UDT the keyspace doesn't define is JSON.
+ *    Their form value is JSON text too, so the CQL builders take it as before.
  */
 export function DynamicForm(props: DynamicFormProps) {
     const {schema, mode, initial, onSubmit, submitLabel, submitting, readOnly, metadata, onCancel} = props;
 
     const ordered = useMemo(() => sortColumns(schema.columns), [schema.columns]);
+
+    // UDT columns need the keyspace's types; they are loaded only when a column names one.
+    const needsTypes = useMemo(
+        () => schema.columns.some((c) => namesUnknownUdt(parseCqlType(c.cql_type))),
+        [schema.columns],
+    );
+    const typesQuery = useQuery({
+        queryKey: ['schema', 'objects', schema.keyspace],
+        queryFn: () => getKeyspaceObjects(schema.keyspace),
+        enabled: needsTypes,
+    });
+    const types = typesQuery.data?.types;
+    const nodes = useMemo(
+        () => new Map(schema.columns.map((c) => [c.name, parseCqlType(c.cql_type, types ?? [])])),
+        [schema.columns, types],
+    );
 
     const [values, setValues] = useState<Record<string, string>>(() => {
         const seed: Record<string, string> = {};
@@ -269,7 +327,7 @@ export function DynamicForm(props: DynamicFormProps) {
     async function handleSubmit(e: FormEvent) {
         e.preventDefault();
         setError(null);
-        const collectionError = validateCollectionsJson(schema, values);
+        const collectionError = validateCollectionsJson(schema, values, nodes);
         if (collectionError) {
             setError(collectionError);
             return;
@@ -305,6 +363,11 @@ export function DynamicForm(props: DynamicFormProps) {
 
     const defaultLabel = mode === 'insert' ? 'Insert Record' : 'Update Record';
 
+    // Wait for the types, so UDT columns open in their editors (without them: as JSON).
+    if (needsTypes && typesQuery.isPending) {
+        return <div className="text-sm text-slate-500">Loading the keyspace's types…</div>;
+    }
+
     return (
         <form className="space-y-4" onSubmit={handleSubmit}>
             <h2 className="text-base font-semibold text-slate-800">
@@ -335,7 +398,19 @@ export function DynamicForm(props: DynamicFormProps) {
                     };
                     let field: React.ReactNode;
                     const listEnumValues = listEnumValuesFor(column, metadata);
-                    if (enumValues) {
+                    const node = nodes.get(column.name);
+                    if (node && hasStructuredEditor(node)) {
+                        field =
+                            node.kind === 'udt' ? (
+                                <UdtField {...fieldProps} node={node} />
+                            ) : node.kind === 'tuple' ? (
+                                <TupleField {...fieldProps} node={node} />
+                            ) : node.kind === 'list' || node.kind === 'set' || node.kind === 'map' ? (
+                                <StructuredCollectionField {...fieldProps} node={node} />
+                            ) : null;
+                    } else if (isUnknownUdt(node)) {
+                        field = <JsonField {...fieldProps} />;
+                    } else if (enumValues) {
                         field = <EnumField {...fieldProps} enumValues={enumValues} />;
                     } else if (listEnumValues) {
                         field = <ListField {...fieldProps} enumValues={listEnumValues} />;

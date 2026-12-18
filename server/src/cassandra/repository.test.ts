@@ -359,6 +359,24 @@ describe('CassandraRepository.readRows', () => {
     expect(result.pagingState).toBe(Buffer.from('next-page').toString('base64'));
   });
 
+  it('sends UDTs as objects and tuples as arrays, nested ones included, so the forms can edit them', async () => {
+    const client = fakeClient({
+      rows: [
+        {
+          id: ID,
+          home: { street: 'Main', zip: 1, geo: new types.Tuple(1.5, 2.5) },
+          pair: new types.Tuple(1, "it's", null),
+          visits: [new types.Tuple('a', 1)],
+        },
+      ],
+    });
+    const result = await new CassandraRepository(client).readRows(makeSchema(), { pageSize: 25, pagingState: null, filters: [] });
+
+    expect(result.rows).toEqual([
+      { id: ID, home: { street: 'Main', zip: 1, geo: [1.5, 2.5] }, pair: [1, "it's", null], visits: [['a', 1]] },
+    ]);
+  });
+
   it('decodes an incoming base64 paging state back into a Buffer for the driver', async () => {
     const client = fakeClient({ rows: [] });
     const repo = new CassandraRepository(client);

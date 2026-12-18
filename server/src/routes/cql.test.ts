@@ -151,6 +151,14 @@ describe('POST /api/cql consistency', () => {
     expect(json).toEqual({ success: false, message: 'Cannot achieve consistency level ALL', consistency: 'ALL' });
   });
 
+  it('returns tuples as arrays and UDTs as objects', async () => {
+    execute.mockResolvedValueOnce({
+      rows: [{ pair: new types.Tuple(1, "it's"), home: { street: 'Main', geo: new types.Tuple(1.5, 2.5) } }],
+    });
+    const { json } = await cql({ query: 'SELECT pair, home FROM ks.t' });
+    expect(json.rows).toEqual([{ pair: [1, "it's"], home: { street: 'Main', geo: [1.5, 2.5] } }]);
+  });
+
   it('refuses an unknown consistency level with 400, running nothing', async () => {
     const { status, json } = await cql({ query: 'SELECT * FROM ks.t', consistency: 'quorum' });
 
