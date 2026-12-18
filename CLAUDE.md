@@ -92,6 +92,10 @@ legacy/  ; original Python/Streamlit app (reference only)
   read-only profiles and system keyspaces (`isSystemKeyspace`, shared) with 403, invalid changes with 400, and keep
   the connected profile's data in step: column metadata of dropped tables and columns is deleted, a renamed column's
   moves (`deleteTableMetadata` / `renameColumnMetadata`, in every backend), a dropped keyspace leaves the favorites.
+  `POST .../tables/:t/indexes` (`buildCreateIndexCql`: secondary or SAI, on a column or KEYS / VALUES / ENTRIES /
+  FULL) and `DELETE .../indexes/:name` (only the table's own index) work the same way; SAI is refused (400) unless
+  `cassandra/cluster.ts` finds Cassandra 5.0+ or DSE 6.8+ in `system.local` (`supportsSai`), which
+  `GET /api/schema/capabilities` also reports.
 - `cassandra/repository.ts`; row CRUD using prepared statements; paging-state is base64-encoded for the wire.
   `readRows` with `withTtlWritetime` also selects `TTL`/`WRITETIME` of the columns `supportsTtlWritetime()` (shared)
   accepts and returns them as `QueryResult.meta`, one entry per row, beside the rows rather than in them.

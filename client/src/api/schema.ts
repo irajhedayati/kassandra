@@ -1,6 +1,8 @@
 import type {
   AlterKeyspaceRequest,
   AlterTableChange,
+  ClusterCapabilities,
+  CreateIndexRequest,
   CreateKeyspaceRequest,
   CreateTableRequest,
   KeyspaceList,
@@ -92,4 +94,22 @@ export function truncateTable(keyspace: string, table: string): Promise<SchemaCh
 /** DROP TABLE; the server also deletes its column metadata. */
 export function dropTable(keyspace: string, table: string, { ifExists = false } = {}): Promise<SchemaChangeResult> {
   return apiSend<SchemaChangeResult>('DELETE', `${tablePath(keyspace, table)}${ifExistsQuery(ifExists)}`);
+}
+
+/** What the connected cluster supports (SAI). */
+export function getCapabilities(): Promise<ClusterCapabilities> {
+  return apiGet<ClusterCapabilities>('/api/schema/capabilities');
+}
+
+/** CREATE INDEX on the table (SAI refused with a 400 where the cluster doesn't support it). */
+export function createIndex(keyspace: string, table: string, req: CreateIndexRequest): Promise<SchemaChangeResult> {
+  return apiSend<SchemaChangeResult>('POST', `${tablePath(keyspace, table)}/indexes`, req);
+}
+
+/** DROP INDEX of one of the table's indexes. */
+export function dropIndex(keyspace: string, table: string, name: string, { ifExists = false } = {}): Promise<SchemaChangeResult> {
+  return apiSend<SchemaChangeResult>(
+    'DELETE',
+    `${tablePath(keyspace, table)}/indexes/${encodeURIComponent(name)}${ifExistsQuery(ifExists)}`,
+  );
 }

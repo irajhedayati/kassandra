@@ -31,6 +31,8 @@ import type {
   AlterTableChange,
   AlterTableStep,
   ColumnKind,
+  CreateIndexRequest,
+  CreateIndexTarget,
   ReplicationSettings,
   TableOptionChanges,
   TableSchema,
@@ -52,7 +54,7 @@ export const isSystemKeyspace = (keyspace: string): boolean => SYSTEM_KEYSPACES.
 const tableName = (keyspace: string, table: string) => `${quoteIdent(keyspace)}.${quoteIdent(table)}`;
 
 function requireName(name: string, what: string): void {
-  if (name.trim() === '') throw new CqlBuildError(`Select a ${what}`);
+  if (name.trim() === '') throw new CqlBuildError(`Select ${/^[aeiou]/.test(what) ? 'an' : 'a'} ${what}`);
 }
 
 const NEW_NAME_RULE = 'must start with a letter and contain only letters, digits and underscores (at most 48)';
@@ -293,4 +295,109 @@ export function buildAlterTableCql(schema: TableSchema, changes: AlterTableChang
     throw new CqlBuildError(changes.length > 1 ? `Change ${failed + 1}: ${step.error}` : step.error);
   }
   return steps.map((s) => (s as { cql: string }).cql);
+}
+
+// ---------------------------------------------------------------------------
+// CREATE INDEX / DROP INDEX
+
+/** The leading `major.minor` of a version string (`5.0.2`, `4.0.0.6816`, `6.8.40`), or null. */
+function majorMinor(version: string | null | undefined): [number, number] | null {
+  const m = /^(\d+)\.(\d+)/.exec(version ?? '');
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+const atLeast = (v: [number, number] | null, major: number, minor: number) =>
+  v !== null && (v[0] > major || (v[0] === major && v[1] >= minor));
+
+/**
+ * Whether the cluster supports storage-attached indexes (SAI): Apache
+ * Cassandra 5.0 and later, or DataStax Enterprise 6.8 and later (whose
+ * `release_version` is the Cassandra version it builds on, 4.0 for DSE 6.8,
+ * so `dse_version` decides there).
+ */
+export function supportsSai({ releaseVersion, dseVersion }: { releaseVersion: string | null; dseVersion: string | null }): boolean {
+  if (dseVersion) return atLeast(majorMinor(dseVersion), 6, 8);
+  return atLeast(majorMinor(releaseVersion), 5, 0);
+}
+
+/** Cassandra's name for an index created without one. */
+export function suggestIndexName(table: string, column: string): string {
+  return `${table}_${column}_idx`.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 48);
+}
+
+/** The targets a column's type allows, the default first. */
+export function indexTargetsFor(cqlType: string): CreateIndexTarget[] {
+  const t = cqlType.trim().toLowerCase();
+  const frozen = t.startsWith('frozen<');
+  const root = (frozen ? t.slice('frozen<'.length) : t).split('<')[0]!.trim();
+  if (root === 'map') return frozen ? ['full'] : ['values', 'keys', 'entries'];
+  if (root === 'list' || root === 'set') return frozen ? ['full'] : ['values'];
+  return ['column'];
+}
+
+export interface CreateIndexOptions {
+  /** Whether the cluster supports SAI (see supportsSai); SAI is refused when false. */
+  saiSupported: boolean;
+  /** The cluster's version, for the message when SAI isn't supported. */
+  version?: string | null;
+}
+
+/**
+ * CREATE INDEX (secondary) or CREATE CUSTOM INDEX ... USING
+ * 'StorageAttachedIndex' (SAI) on a column of `schema`'s table, or on a
+ * collection's KEYS / VALUES / ENTRIES / FULL. Checked against the table: the
+ * column exists and its type allows the target, it isn't a counter or the
+ * only partition key column, the table isn't a view, the same target isn't
+ * indexed already, and the name is free (unless IF NOT EXISTS).
+ */
+export function buildCreateIndexCql(
+  schema: TableSchema,
+  req: CreateIndexRequest,
+  { saiSupported, version = null }: CreateIndexOptions,
+): string {
+  const { keyspace, table_name: table } = schema;
+  if (schema.view) throw new CqlBuildError(`${table} is a materialized view: index its base table ${schema.view.baseTable} instead`);
+  if (req.kind !== 'secondary' && req.kind !== 'sai') throw new CqlBuildError('Choose a secondary or SAI index');
+  if (req.kind === 'sai' && !saiSupported) {
+    throw new CqlBuildError(
+      `SAI indexes need Cassandra 5.0 or later (or DSE 6.8 or later)${version ? `; this cluster runs ${version}` : ''}. Create a secondary index instead.`,
+    );
+  }
+
+  const column = schema.columns.find((c) => c.name === req.column);
+  if (!column) throw new CqlBuildError(req.column.trim() ? `Column "${req.column}" doesn't exist` : 'Choose a column');
+  const allowed = indexTargetsFor(column.cql_type);
+  const target = req.target ?? allowed[0]!;
+  if (!allowed.includes(target)) {
+    const what = target === 'column' ? 'the column itself' : `${target.toUpperCase()}()`;
+    throw new CqlBuildError(
+      `A ${column.cql_type} column can't be indexed on ${what}; use ${allowed.map((a) => (a === 'column' ? 'the column' : `${a.toUpperCase()}()`)).join(', ')}`,
+    );
+  }
+  if (column.cql_type.trim().toLowerCase() === 'counter') throw new CqlBuildError('Counter columns can\'t be indexed');
+  if (column.kind === 'partition_key' && schema.columns.filter((c) => c.kind === 'partition_key').length === 1) {
+    throw new CqlBuildError(`"${column.name}" is the only partition key column: queries on it don't need an index`);
+  }
+  const targetType = target === 'column' ? null : target;
+  const duplicate = (schema.indexes ?? []).find((i) => i.column === column.name && i.targetType === targetType);
+  if (duplicate && !req.ifNotExists) {
+    throw new CqlBuildError(`${target === 'column' ? `"${column.name}"` : `${target.toUpperCase()}("${column.name}")`} is already indexed by ${duplicate.name}`);
+  }
+
+  const name = req.name?.trim() ?? '';
+  if (name && !isValidNewName(name)) throw new CqlBuildError(`Index name "${name}" ${NEW_NAME_RULE}`);
+  if (name && !req.ifNotExists && (schema.indexes ?? []).some((i) => i.name === name)) {
+    throw new CqlBuildError(`An index called ${name} already exists`);
+  }
+
+  const on = target === 'column' ? quoteIdent(column.name) : `${target.toUpperCase()}(${quoteIdent(column.name)})`;
+  const head = `${req.kind === 'sai' ? 'CREATE CUSTOM INDEX' : 'CREATE INDEX'} ${req.ifNotExists ? 'IF NOT EXISTS ' : ''}${name ? `${quoteIdent(name)} ` : ''}`;
+  return `${head}ON ${tableName(keyspace, table)} (${on})${req.kind === 'sai' ? " USING 'StorageAttachedIndex'" : ''}`;
+}
+
+/** DROP INDEX [IF EXISTS]: indexes belong to the keyspace, so the name is qualified with it. */
+export function buildDropIndexCql(keyspace: string, name: string, { ifExists = false }: { ifExists?: boolean } = {}): string {
+  requireName(keyspace, 'keyspace');
+  requireName(name, 'index');
+  return `DROP INDEX ${ifExists ? 'IF EXISTS ' : ''}${tableName(keyspace, name)}`;
 }

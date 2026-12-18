@@ -4,12 +4,18 @@ import { splitCqlStatements } from './cql-statements.js';
 import {
   buildAlterKeyspaceCql,
   buildAlterTableCql,
+  buildCreateIndexCql,
+  buildDropIndexCql,
   buildDropKeyspaceCql,
   buildDropTableCql,
   buildTruncateTableCql,
   planAlterTable,
+  indexTargetsFor,
   replicationCql,
+  suggestIndexName,
+  supportsSai,
   tableOptionClauses,
+  type CreateIndexOptions,
 } from './schema-changes.js';
 import type { AlterTableChange, ColumnInfo, IndexInfo, TableSchema, ViewInfo } from './types/schema.js';
 
@@ -362,5 +368,141 @@ describe('DROP KEYSPACE', () => {
     expect(buildDropKeyspaceCql('shop')).toBe('DROP KEYSPACE "shop"');
     expect(buildDropKeyspaceCql('My Shop', { ifExists: true })).toBe('DROP KEYSPACE IF EXISTS "My Shop"');
     expect(() => buildDropKeyspaceCql('')).toThrow('Select a keyspace');
+  });
+});
+
+describe('CREATE INDEX', () => {
+  const shop = (overrides: Partial<TableSchema> = {}): TableSchema => ({
+    keyspace: 'shop',
+    table_name: 'orders',
+    columns: [
+      col('customer_id', 'uuid', 'partition_key', 0),
+      col('placed_at', 'timestamp', 'clustering', 0),
+      col('status', 'text'),
+      col('Notes', 'text'),
+      col('tags', 'set<text>'),
+      col('lines', 'list<int>'),
+      col('attrs', 'map<text, text>'),
+      col('frozen_attrs', 'frozen<map<text, int>>'),
+      col('frozen_tags', 'frozen<set<text>>'),
+      col('hits', 'counter'),
+    ],
+    indexes: [],
+    views: [],
+    ...overrides,
+  });
+  const sai = { saiSupported: true };
+  const build = (req: Partial<Parameters<typeof buildCreateIndexCql>[1]>, schema = shop(), options: CreateIndexOptions = sai) =>
+    buildCreateIndexCql(schema, { column: 'status', kind: 'secondary', ...req }, options);
+
+  it('creates a secondary index on a column, with a name and IF NOT EXISTS', () => {
+    expect(build({})).toBe('CREATE INDEX ON "shop"."orders" ("status")');
+    expect(build({ column: 'Notes', name: 'orders_notes_idx', ifNotExists: true })).toBe(
+      'CREATE INDEX IF NOT EXISTS "orders_notes_idx" ON "shop"."orders" ("Notes")',
+    );
+  });
+
+  it('creates an SAI index with USING StorageAttachedIndex', () => {
+    expect(build({ kind: 'sai', name: 'orders_status_idx' })).toBe(
+      `CREATE CUSTOM INDEX "orders_status_idx" ON "shop"."orders" ("status") USING 'StorageAttachedIndex'`,
+    );
+  });
+
+  it.each([
+    ['tags', 'values', 'VALUES("tags")'],
+    ['lines', 'values', 'VALUES("lines")'],
+    ['attrs', 'keys', 'KEYS("attrs")'],
+    ['attrs', 'values', 'VALUES("attrs")'],
+    ['attrs', 'entries', 'ENTRIES("attrs")'],
+    ['frozen_attrs', 'full', 'FULL("frozen_attrs")'],
+    ['frozen_tags', 'full', 'FULL("frozen_tags")'],
+  ] as const)('indexes %s on %s', (column, target, on) => {
+    expect(build({ column, target })).toBe(`CREATE INDEX ON "shop"."orders" (${on})`);
+    expect(build({ column, target, kind: 'sai' })).toBe(
+      `CREATE CUSTOM INDEX ON "shop"."orders" (${on}) USING 'StorageAttachedIndex'`,
+    );
+  });
+
+  it('defaults the target from the column type', () => {
+    expect(indexTargetsFor('text')).toEqual(['column']);
+    expect(indexTargetsFor('map<text, int>')).toEqual(['values', 'keys', 'entries']);
+    expect(indexTargetsFor('set<text>')).toEqual(['values']);
+    expect(indexTargetsFor('frozen<list<int>>')).toEqual(['full']);
+    expect(build({ column: 'attrs' })).toBe('CREATE INDEX ON "shop"."orders" (VALUES("attrs"))');
+    expect(build({ column: 'frozen_tags' })).toBe('CREATE INDEX ON "shop"."orders" (FULL("frozen_tags"))');
+  });
+
+  it('refuses SAI on a cluster that does not support it, saying what it runs', () => {
+    expect(() => build({ kind: 'sai' }, shop(), { saiSupported: false, version: '4.1.3' })).toThrow(
+      'SAI indexes need Cassandra 5.0 or later (or DSE 6.8 or later); this cluster runs 4.1.3. Create a secondary index instead.',
+    );
+    // A secondary index is fine there.
+    expect(build({}, shop(), { saiSupported: false })).toBe('CREATE INDEX ON "shop"."orders" ("status")');
+  });
+
+  it('refuses a target the column type does not allow', () => {
+    expect(() => build({ column: 'status', target: 'keys' })).toThrow(
+      "A text column can't be indexed on KEYS(); use the column",
+    );
+    expect(() => build({ column: 'tags', target: 'keys' })).toThrow("A set<text> column can't be indexed on KEYS(); use VALUES()");
+    expect(() => build({ column: 'attrs', target: 'full' })).toThrow(/can't be indexed on FULL\(\); use VALUES\(\), KEYS\(\), ENTRIES\(\)/);
+    expect(() => build({ column: 'frozen_attrs', target: 'column' })).toThrow(/can't be indexed on the column itself; use FULL\(\)/);
+  });
+
+  it('refuses counters, the only partition key column, unknown columns and views', () => {
+    expect(() => build({ column: 'hits' })).toThrow("Counter columns can't be indexed");
+    expect(() =>
+      build({ column: 'id' }, shop({ columns: [col('id', 'uuid', 'partition_key', 0), col('v', 'text')] })),
+    ).toThrow(`"id" is the only partition key column: queries on it don't need an index`);
+    // A part of a composite partition key can be.
+    expect(
+      build({ column: 'a' }, shop({ columns: [col('a', 'int', 'partition_key', 0), col('b', 'int', 'partition_key', 1)] })),
+    ).toBe('CREATE INDEX ON "shop"."orders" ("a")');
+    expect(() => build({ column: 'nope' })).toThrow('Column "nope" doesn\'t exist');
+    expect(() => build({ column: '' })).toThrow('Choose a column');
+    expect(() => build({}, shop({ view: { ...view('orders_by_x'), baseTable: 'orders' } }))).toThrow(
+      'orders is a materialized view: index its base table orders instead',
+    );
+  });
+
+  it('refuses a target that is indexed already, and a taken or invalid name, unless IF NOT EXISTS', () => {
+    const indexed = shop({ indexes: [{ ...index('orders_status', 'status') }, { ...index('orders_attrs_keys', 'attrs'), targetType: 'keys' }] });
+    expect(() => build({}, indexed)).toThrow('"status" is already indexed by orders_status');
+    expect(() => build({ column: 'attrs', target: 'keys' }, indexed)).toThrow('KEYS("attrs") is already indexed by orders_attrs_keys');
+    expect(build({ column: 'attrs', target: 'values' }, indexed)).toBe('CREATE INDEX ON "shop"."orders" (VALUES("attrs"))');
+    expect(() => build({ column: 'Notes', name: 'orders_status' }, indexed)).toThrow('An index called orders_status already exists');
+    expect(build({ ifNotExists: true, name: 'orders_status' }, indexed)).toBe(
+      'CREATE INDEX IF NOT EXISTS "orders_status" ON "shop"."orders" ("status")',
+    );
+    expect(() => build({ name: '1st' })).toThrow(/^Index name "1st" must start with a letter/);
+  });
+
+  it('suggests the name Cassandra would give', () => {
+    expect(suggestIndexName('orders', 'status')).toBe('orders_status_idx');
+    expect(suggestIndexName('orders', 'My Notes')).toBe('orders_My_Notes_idx');
+  });
+});
+
+describe('DROP INDEX', () => {
+  it('drops an index of the keyspace, with or without IF EXISTS', () => {
+    expect(buildDropIndexCql('shop', 'orders_status')).toBe('DROP INDEX "shop"."orders_status"');
+    expect(buildDropIndexCql('shop', 'orders_status', { ifExists: true })).toBe('DROP INDEX IF EXISTS "shop"."orders_status"');
+    expect(() => buildDropIndexCql('shop', ' ')).toThrow('Select an index');
+  });
+});
+
+describe('supportsSai', () => {
+  it.each([
+    ['5.0.0', null, true],
+    ['5.0.2', null, true],
+    ['5.1-SNAPSHOT', null, true],
+    ['4.1.3', null, false],
+    ['3.11.17', null, false],
+    ['4.0.0.6816', '6.8.40', true],
+    ['4.0.0.6900', '6.9.0', true],
+    ['4.0.0.684', '6.7.15', false],
+    [null, null, false],
+  ])('release %s, DSE %s: %s', (releaseVersion, dseVersion, expected) => {
+    expect(supportsSai({ releaseVersion, dseVersion })).toBe(expected);
   });
 });

@@ -294,3 +294,30 @@ export interface SchemaChangeResult {
   /** The failure, or the warning about schema agreement. */
   message?: string;
 }
+
+/** What CREATE INDEX makes: a secondary index, or a storage-attached index (SAI, Cassandra 5.0+ / DSE 6.8+). */
+export type CreateIndexKind = 'secondary' | 'sai';
+
+/** What part of the column an index covers: the column itself, or a collection's keys, values, entries or whole frozen value. */
+export type CreateIndexTarget = 'column' | IndexTargetType;
+
+/** Body of POST /api/schema/keyspaces/:keyspace/tables/:table/indexes. */
+export interface CreateIndexRequest {
+  column: string;
+  /** Default: `values` for a non-frozen collection, `full` for a frozen one, `column` otherwise. */
+  target?: CreateIndexTarget;
+  kind: CreateIndexKind;
+  /** Left out: Cassandra names it `<table>_<column>_idx`. */
+  name?: string;
+  ifNotExists?: boolean;
+}
+
+/** GET /api/schema/capabilities: what the connected cluster supports. */
+export interface ClusterCapabilities {
+  /** `release_version` of system.local, e.g. `5.0.2` (for DSE, the Cassandra version it is based on). */
+  releaseVersion: string | null;
+  /** `dse_version` of system.local on DataStax Enterprise, else null. */
+  dseVersion: string | null;
+  /** Storage-attached indexes: Cassandra 5.0 and later, DSE 6.8 and later. */
+  sai: boolean;
+}
