@@ -20,6 +20,10 @@
  *   PATCH  /keyspaces/:ks/tables/:t         → ALTER TABLE (AlterTableRequest), one statement per change
  *   POST   /keyspaces/:ks/tables/:t/truncate → TRUNCATE TABLE
  *   DELETE /keyspaces/:ks/tables/:t[?ifExists=true] → DROP TABLE
+ *   POST   /keyspaces/:ks/tables/:t/indexes → CREATE INDEX (CreateIndexRequest; SAI only where supported)
+ *   DELETE /keyspaces/:ks/tables/:t/indexes/:name[?ifExists=true] → DROP INDEX of the table's index only
+ *                                             (404 if it has none of that name; with ifExists, nothing is run)
+ *   GET    /capabilities                    → ApiOk<ClusterCapabilities>: release / DSE version, SAI support
  *
  * The cql routes and /objects answer 404 when the keyspace or table doesn't
  * exist. `/tables/:t/cql` also takes a materialized view (CREATE MATERIALIZED VIEW).
@@ -45,7 +49,9 @@ import {
   CqlBuildError,
   buildAlterKeyspaceCql,
   buildAlterTableCql,
+  buildCreateIndexCql,
   buildCreateTableCql,
+  buildDropIndexCql,
   buildDropKeyspaceCql,
   buildDropTableCql,
   buildTruncateTableCql,
@@ -54,6 +60,8 @@ import {
 import type {
   AlterTableChange,
   ApiOk,
+  ClusterCapabilities,
+  CreateIndexRequest,
   SchemaChangeResult,
   CreateKeyspaceRequest,
   CreateTableRequest,
@@ -74,6 +82,7 @@ import {
 } from '../cassandra/schemaObjects.js';
 import { requireSession, requireWritableSession } from '../cassandra/state.js';
 import { runSchemaChange } from '../cassandra/schemaChange.js';
+import { getClusterCapabilities } from '../cassandra/cluster.js';
 import {
   deleteColumnMetadata,
   deleteTableMetadata,
@@ -395,6 +404,75 @@ schemaRouter.delete(
         deleteTableMetadata(ctx.profile.name, keyspace, table),
       );
       res.json({ ok: true, data: result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+const createIndexSchema = z.object({
+  column: z.string(),
+  target: z.enum(['column', 'keys', 'values', 'entries', 'full']).optional(),
+  kind: z.enum(['secondary', 'sai']),
+  name: z.string().optional(),
+  ifNotExists: z.boolean().optional(),
+});
+
+schemaRouter.get(
+  '/capabilities',
+  async (_req: Request, res: Response<ApiOk<ClusterCapabilities>>, next: NextFunction) => {
+    try {
+      const ctx = requireSession();
+      res.json({ ok: true, data: await getClusterCapabilities(ctx.client) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schemaRouter.post(
+  '/keyspaces/:keyspace/tables/:table/indexes',
+  async (req: Request, res: Response<ApiOk<SchemaChangeResult>>, next: NextFunction) => {
+    try {
+      const keyspace = requireStringParam(req, 'keyspace');
+      const table = requireStringParam(req, 'table');
+      const ctx = requireSchemaChange('Creating indexes', keyspace);
+      const body = parseBody(createIndexSchema, req.body) as CreateIndexRequest;
+      const schema = await tableForChange(ctx.client, keyspace, table);
+      if (schema.columns.length === 0) throw withStatus(new Error(`Table ${keyspace}.${table} not found.`), 404);
+      // Only SAI depends on the cluster's version.
+      const capabilities = body.kind === 'sai' ? await getClusterCapabilities(ctx.client) : null;
+      const cql = build(() =>
+        buildCreateIndexCql(schema, body, {
+          saiSupported: capabilities?.sai ?? false,
+          version: capabilities?.dseVersion ? `DSE ${capabilities.dseVersion}` : (capabilities?.releaseVersion ?? null),
+        }),
+      );
+      res.json({ ok: true, data: await runSchemaChange(ctx.client, [cql]) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+schemaRouter.delete(
+  '/keyspaces/:keyspace/tables/:table/indexes/:name',
+  async (req: Request, res: Response<ApiOk<SchemaChangeResult>>, next: NextFunction) => {
+    try {
+      const keyspace = requireStringParam(req, 'keyspace');
+      const table = requireStringParam(req, 'table');
+      const name = requireStringParam(req, 'name');
+      const ctx = requireSchemaChange('Dropping indexes', keyspace);
+      // Index names are per keyspace: only drop one that is this table's, never another table's of the same name.
+      const indexes = await getTableIndexes(ctx.client, keyspace, table);
+      if (!indexes.some((i) => i.name === name)) {
+        if (!ifExists(req)) throw withStatus(new Error(`Table ${keyspace}.${table} has no index ${name}.`), 404);
+        const nothing: SchemaChangeResult = { success: true, statements: [], schemaAgreement: true };
+        res.json({ ok: true, data: nothing });
+        return;
+      }
+      const cql = build(() => buildDropIndexCql(keyspace, name, { ifExists: ifExists(req) }));
+      res.json({ ok: true, data: await runSchemaChange(ctx.client, [cql]) });
     } catch (err) {
       next(err);
     }
