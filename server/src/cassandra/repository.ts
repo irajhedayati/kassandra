@@ -232,6 +232,11 @@ function normalizeValue(value: unknown): CqlValue {
     return value.map(normalizeValue);
   }
 
+  // Tuple → array of its elements (its toString() drops the quotes, so the forms couldn't read it back).
+  if (value instanceof driverTypes.Tuple) {
+    return value.elements.map(normalizeValue);
+  }
+
   // Driver custom types (Uuid, BigDecimal, LocalDate, LocalTime, Long, InetAddress, etc.)
   // all expose a sensible toString().
   if (typeof value === 'object') {

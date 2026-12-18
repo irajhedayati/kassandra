@@ -49,3 +49,4 @@ export { BlobHexField } from './BlobHexField.js';
 export { InetField } from './InetField.js';
 export { DurationField } from './DurationField.js';
 export { CopyButton } from './CopyButton.js';
+export { StructuredCollectionField, TupleField, UdtField } from './StructuredField.js';

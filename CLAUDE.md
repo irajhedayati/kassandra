@@ -148,7 +148,12 @@ legacy/  ; original Python/Streamlit app (reference only)
 - `api/client.ts`; typed fetch wrapper; throws `ApiError` on non-OK responses.
 - `components/Sidebar/`; `ConnectionPanel`, `SchemaNavigator`.
 - `components/DataGrid/`; paginated table view.
-- `components/Forms/`; schema-driven dynamic form (insert/update).
+- `components/Forms/`; schema-driven dynamic form (insert/update). UDT and tuple columns, and lists, sets and maps of
+  them, get field-by-field editors (`fields/StructuredField.tsx`: `UdtField`, `TupleField`,
+  `StructuredCollectionField`, nesting through `ValueEditor`, native types through `PrimitiveInput`), from
+  `parseCqlType()` with the keyspace's types (loaded only when a column names a UDT; an undefined UDT is JSON). The
+  form value stays JSON text (`fields/structured.ts` converts it to and from the editors' drafts; empty fields are
+  `null`).
 - `components/TableInfo/`; column metadata panel, with the table's indexes (kind, target, options; indexed columns
   are marked) and the materialized views built on it (`IndexesAndViews.tsx`; a view's link opens it in the data
   browser through `onBrowse`), or a view's definition. **Alter table** (not for read-only profiles, views or system

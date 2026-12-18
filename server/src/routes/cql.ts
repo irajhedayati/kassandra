@@ -30,6 +30,7 @@
  * each page to the file as it arrives; see `export/stream.ts`.
  */
 import { Router } from 'express';
+import { types } from 'cassandra-driver';
 import { z } from 'zod';
 import {
   CONSISTENCY_LEVELS,
@@ -373,6 +374,8 @@ function normalizeValue(v: unknown): Row[string] {
   if (Buffer.isBuffer(v)) return v.toString('hex');
   if (Array.isArray(v)) return v.map((x) => normalizeValue(x));
   if (v instanceof Set) return Array.from(v).map((x) => normalizeValue(x));
+  // A tuple as the array of its elements; its toString() drops the quotes.
+  if (v instanceof types.Tuple) return v.elements.map((x: unknown) => normalizeValue(x));
   if (v instanceof Map) {
     const obj: Record<string, Row[string]> = {};
     for (const [mk, mv] of v.entries()) {
