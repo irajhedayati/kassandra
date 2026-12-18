@@ -195,6 +195,11 @@ legacy/  ; original Python/Streamlit app (reference only)
   names are always quoted as given and everything else is validated, throwing `CqlBuildError` (a 400) with a readable
   message. `planAlterTable()` checks each ALTER TABLE change in order against the current `TableSchema`, one
   statement or error per change.
+- **CQL type trees**; `parseCqlType(type, types)` in `shared/src/types/cql-types.ts` turns a column's type string into a
+  `CqlTypeNode` tree (primitive, list, set, map, tuple, udt, unknown) for the forms to walk, resolving UDT names (and
+  the UDTs nested in their fields) with the keyspace's types (`KeyspaceObjects.types`). Each node says whether it is
+  `frozen` (tuples always are); `unknown` (an unknown UDT name, `vector`, a custom type, a string that doesn't parse)
+  is what the forms edit as JSON. `cqlTypeToString()` writes a tree back.
 - **Row encoding**; `shared/src/row-encoding.ts` turns rows into MD, CSV, TSV, JSON or NDJSON text, for the copy
   buttons (`CopyBar`) and file export alike. `createRowEncoder()` streams (`header()`, `rows(batch)` per batch,
   `footer()`), and any batching gives the same text as the one-shot `encodeRows()`. `withMetaColumns()` adds the

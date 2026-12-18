@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cqlTypeToString,
   getTypeInfo,
+  parseCqlType,
   isStringStringMap,
   isTextLikeOrTextList,
   mapKeyValueTypes,
   primitiveListElementType,
   rootCqlType,
   supportsTtlWritetime,
+  type CqlTypeNode,
+  type UdtDefinition,
 } from './cql-types.js';
 
 describe('rootCqlType', () => {
@@ -148,5 +152,181 @@ describe('supportsTtlWritetime', () => {
     expect(supportsTtlWritetime(col('set<int>'))).toBe(false);
     expect(supportsTtlWritetime(col('map<text, int>'))).toBe(false);
     expect(supportsTtlWritetime(col('address'))).toBe(false);
+  });
+});
+
+describe('parseCqlType', () => {
+  const prim = (name: string, frozen = false): CqlTypeNode => ({ kind: 'primitive', name, frozen });
+
+  /** shop's types: address, Money (quoted), customer (with a nested address), and a pair of mutually recursive ones. */
+  const types: UdtDefinition[] = [
+    { keyspace: 'shop', name: 'address', fields: [{ name: 'street', type: 'text' }, { name: 'zip', type: 'int' }] },
+    { keyspace: 'shop', name: 'Money', fields: [{ name: 'amount', type: 'decimal' }, { name: 'currency', type: 'text' }] },
+    {
+      keyspace: 'shop',
+      name: 'customer',
+      fields: [
+        { name: 'home', type: 'frozen<address>' },
+        { name: 'wallets', type: 'map<text, frozen<"Money">>' },
+        { name: 'tags', type: 'set<text>' },
+      ],
+    },
+    { keyspace: 'shop', name: 'ping', fields: [{ name: 'next', type: 'frozen<pong>' }] },
+    { keyspace: 'shop', name: 'pong', fields: [{ name: 'next', type: 'frozen<ping>' }] },
+  ];
+
+  const address: CqlTypeNode = {
+    kind: 'udt',
+    name: 'address',
+    keyspace: null,
+    fields: [
+      { name: 'street', type: prim('text') },
+      { name: 'zip', type: prim('int') },
+    ],
+    frozen: false,
+  };
+
+  it('reads native types, case-insensitively', () => {
+    expect(parseCqlType('text')).toEqual(prim('text'));
+    expect(parseCqlType(' BigInt ')).toEqual(prim('bigint'));
+    expect(parseCqlType('counter')).toEqual(prim('counter'));
+  });
+
+  it('reads collections, nested and frozen', () => {
+    expect(parseCqlType('list<int>')).toEqual({ kind: 'list', element: prim('int'), frozen: false });
+    expect(parseCqlType('set<frozen<list<text>>>')).toEqual({
+      kind: 'set',
+      element: { kind: 'list', element: prim('text'), frozen: true },
+      frozen: false,
+    });
+    expect(parseCqlType('frozen<map<text, frozen<map<int, boolean>>>>')).toEqual({
+      kind: 'map',
+      key: prim('text'),
+      value: { kind: 'map', key: prim('int'), value: prim('boolean'), frozen: true },
+      frozen: true,
+    });
+  });
+
+  it('reads tuples, which are always frozen, with or without frozen<>', () => {
+    const tuple: CqlTypeNode = { kind: 'tuple', elements: [prim('int'), prim('text')], frozen: true };
+    expect(parseCqlType('tuple<int, text>')).toEqual(tuple);
+    expect(parseCqlType('frozen<tuple<int, text>>')).toEqual(tuple);
+    expect(parseCqlType('tuple<int, tuple<text, list<int>>>')).toEqual({
+      kind: 'tuple',
+      elements: [prim('int'), { kind: 'tuple', elements: [prim('text'), { kind: 'list', element: prim('int'), frozen: false }], frozen: true }],
+      frozen: true,
+    });
+  });
+
+  it('resolves a UDT name to its fields, frozen or not', () => {
+    expect(parseCqlType('address', types)).toEqual(address);
+    expect(parseCqlType('frozen<address>', types)).toEqual({ ...address, frozen: true });
+    // Unquoted names match case-insensitively, as in CQL.
+    expect(parseCqlType('ADDRESS', types)).toMatchObject({ kind: 'udt', name: 'address' });
+  });
+
+  it('resolves UDTs nested in UDTs and in collections', () => {
+    const customer = parseCqlType('frozen<customer>', types);
+    expect(customer).toMatchObject({ kind: 'udt', name: 'customer', frozen: true });
+    expect(customer.kind === 'udt' && customer.fields).toEqual([
+      { name: 'home', type: { ...address, frozen: true } },
+      {
+        name: 'wallets',
+        type: {
+          kind: 'map',
+          key: prim('text'),
+          value: {
+            kind: 'udt',
+            name: 'Money',
+            keyspace: null,
+            fields: [
+              { name: 'amount', type: prim('decimal') },
+              { name: 'currency', type: prim('text') },
+            ],
+            frozen: true,
+          },
+          frozen: false,
+        },
+      },
+      { name: 'tags', type: { kind: 'set', element: prim('text'), frozen: false } },
+    ]);
+    expect(parseCqlType('list<frozen<address>>', types)).toEqual({ kind: 'list', element: { ...address, frozen: true }, frozen: false });
+    expect(parseCqlType('map<frozen<address>, frozen<tuple<int, frozen<address>>>>', types)).toEqual({
+      kind: 'map',
+      key: { ...address, frozen: true },
+      value: { kind: 'tuple', elements: [prim('int'), { ...address, frozen: true }], frozen: true },
+      frozen: false,
+    });
+  });
+
+  it('matches a quoted name exactly, and a keyspace-qualified one in that keyspace only', () => {
+    expect(parseCqlType('frozen<"Money">', types)).toMatchObject({ kind: 'udt', name: 'Money', frozen: true });
+    expect(parseCqlType('"money"', types)).toMatchObject({ kind: 'unknown', reason: 'Unknown type "money"' });
+    expect(parseCqlType('frozen<shop.address>', types)).toMatchObject({ kind: 'udt', name: 'address', keyspace: 'shop', frozen: true });
+    expect(parseCqlType('frozen<other.address>', types)).toMatchObject({ kind: 'unknown', reason: 'Unknown type "other.address"' });
+  });
+
+  it('falls back to unknown (edited as JSON) for an unknown UDT name, keeping the rest of the tree', () => {
+    expect(parseCqlType('frozen<address>')).toEqual({
+      kind: 'unknown',
+      type: 'address',
+      reason: 'Unknown type "address"',
+      frozen: true,
+    });
+    expect(parseCqlType('list<frozen<location>>', types)).toEqual({
+      kind: 'list',
+      element: { kind: 'unknown', type: 'location', reason: 'Unknown type "location"', frozen: true },
+      frozen: false,
+    });
+  });
+
+  it('falls back to unknown for types without an editor and for what does not parse', () => {
+    expect(parseCqlType('vector<float, 3>')).toEqual({
+      kind: 'unknown',
+      type: 'vector<float, 3>',
+      reason: 'No editor for vector types',
+      frozen: false,
+    });
+    expect(parseCqlType('list<vector<float, 3>>')).toMatchObject({
+      kind: 'list',
+      element: { kind: 'unknown', type: 'vector<float, 3>' },
+    });
+    for (const bad of ['', 'list<int', 'map<text>', 'frozen<int, text>', 'list<int>>', "'org.example.MyType'", 'tuple<>']) {
+      expect(parseCqlType(bad)).toMatchObject({ kind: 'unknown', reason: expect.stringMatching(/^Can't read the type/) });
+    }
+  });
+
+  it('stops at a cycle of types instead of recursing forever', () => {
+    let node = parseCqlType('frozen<ping>', types);
+    let depth = 0;
+    while (node.kind === 'udt') {
+      node = node.fields[0]!.type;
+      depth++;
+    }
+    expect(node).toMatchObject({ kind: 'unknown', reason: expect.stringMatching(/nested too deeply/) });
+    expect(depth).toBeGreaterThan(10);
+  });
+});
+
+describe('cqlTypeToString', () => {
+  const types: UdtDefinition[] = [
+    { keyspace: 'shop', name: 'address', fields: [{ name: 'street', type: 'text' }] },
+    { keyspace: 'shop', name: 'Money', fields: [{ name: 'amount', type: 'decimal' }] },
+  ];
+
+  it('writes a parsed type back as CQL', () => {
+    for (const type of [
+      'text',
+      'list<int>',
+      'frozen<set<frozen<list<text>>>>',
+      'map<text, frozen<"Money">>',
+      'tuple<int, frozen<address>>',
+      'frozen<shop.address>',
+      'list<vector<float, 3>>',
+    ]) {
+      expect(cqlTypeToString(parseCqlType(type, types))).toBe(type);
+    }
+    // A tuple is written without its redundant frozen<>.
+    expect(cqlTypeToString(parseCqlType('frozen<tuple<int, text>>'))).toBe('tuple<int, text>');
   });
 });
