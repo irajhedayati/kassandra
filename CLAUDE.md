@@ -164,7 +164,10 @@ legacy/  ; original Python/Streamlit app (reference only)
   `state/udtTypes.ts` (`useUdtTypes`) loads the keyspace's types for the forms, the CQL and the grid.
 - `components/TableInfo/`; column metadata panel, with the table's indexes (kind, target, options; indexed columns
   are marked) and the materialized views built on it (`IndexesAndViews.tsx`; a view's link opens it in the data
-  browser through `onBrowse`), or a view's definition. **Alter table** (not for read-only profiles, views or system
+  browser through `onBrowse`), or a view's definition. Its Indexes section has **Create index**
+  (`Dialogs/CreateIndexDialog.tsx`: column, collection target, SAI first where `GET /api/schema/capabilities` says the
+  cluster supports it, suggested name, preview from `buildCreateIndexCql`; `initialColumn` presets the column) and
+  **Drop** per index (`DropIndexDialog`, a confirmation); both reload the table's schema. **Alter table** (not for read-only profiles, views or system
   keyspaces) opens `Dialogs/AlterTableDialog.tsx`: add / drop / rename columns and change the options (prefilled from
   the schema's `options`), a preview of `planAlterTable()` steps that disables Apply while one is invalid, and a report
   of each statement after Apply. `Dialogs/tableForm.ts` holds the type pickers shared with the create table dialog.
