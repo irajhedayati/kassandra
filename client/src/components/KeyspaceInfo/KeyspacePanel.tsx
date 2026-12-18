@@ -4,8 +4,9 @@
  * type, language, body in a read-only editor) and aggregates (state and final
  * functions, state type, initial condition). Each object has Show CQL (its
  * CREATE statement in the Show CQL dialog) and Copy; the keyspace as a whole
- * has Show CQL too, and Alter keyspace (replication, durable writes) unless
- * the profile is read-only or the keyspace is a system one. Sections without
+ * has Show CQL too, and Alter keyspace (replication, durable writes) and Drop
+ * keyspace (typed confirmation) unless the profile is read-only or the
+ * keyspace is a system one. Sections without
  * objects say so.
  *
  * Shown in the main pane instead of the table (see App.tsx), from the info
@@ -19,6 +20,7 @@ import { getKeyspaceObjects } from '../../api/schema.js';
 import { useMonacoTheme } from '../../state/appearance.js';
 import { ShowCqlDialog, type ShowCqlTarget } from '../Dialogs/ShowCqlDialog.js';
 import { AlterKeyspaceDialog } from '../Dialogs/AlterKeyspaceDialog.js';
+import { DestructiveSchemaDialog } from '../Dialogs/DestructiveSchemaDialog.js';
 import { useConnectionStatus } from '../../state/connection.js';
 
 interface Props {
@@ -29,6 +31,7 @@ interface Props {
 export function KeyspacePanel({ keyspace, onClose }: Props) {
   const [cqlTarget, setCqlTarget] = useState<ShowCqlTarget | null>(null);
   const [alterOpen, setAlterOpen] = useState(false);
+  const [dropOpen, setDropOpen] = useState(false);
   const readOnly = !!useConnectionStatus().data?.readOnly;
   const canAlter = !readOnly && !isSystemKeyspace(keyspace);
   const query = useQuery<KeyspaceObjects>({
@@ -60,6 +63,16 @@ export function KeyspacePanel({ keyspace, onClose }: Props) {
               className={BUTTON_CLASS}
             >
               Alter keyspace
+            </button>
+          )}
+          {canAlter && (
+            <button
+              type="button"
+              onClick={() => setDropOpen(true)}
+              title="Delete the keyspace and everything in it"
+              className="rounded border border-red-300 dark:border-red-800 bg-white px-3 py-1.5 text-sm text-red-700 dark:text-red-300 hover:bg-red-50"
+            >
+              Drop keyspace
             </button>
           )}
           <button
@@ -102,6 +115,10 @@ export function KeyspacePanel({ keyspace, onClose }: Props) {
       )}
 
       <ShowCqlDialog target={cqlTarget} onClose={() => setCqlTarget(null)} />
+      <DestructiveSchemaDialog
+        action={canAlter && dropOpen ? { kind: 'drop_keyspace', keyspace } : null}
+        onClose={() => setDropOpen(false)}
+      />
       {canAlter && alterOpen && query.data && (
         <AlterKeyspaceDialog
           open
