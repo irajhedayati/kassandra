@@ -153,7 +153,11 @@ legacy/  ; original Python/Streamlit app (reference only)
   `StructuredCollectionField`, nesting through `ValueEditor`, native types through `PrimitiveInput`), from
   `parseCqlType()` with the keyspace's types (loaded only when a column names a UDT; an undefined UDT is JSON). The
   form value stays JSON text (`fields/structured.ts` converts it to and from the editors' drafts; empty fields are
-  `null`).
+  `null`). `utils/cqlLiteral.ts` writes the INSERT / UPDATE literals from the type tree (`valueToCqlLiteral(value,
+  type, types)`: UDTs `{street: 'Main', zip: 1}` with field names quoted when needed, tuples `(1, 'a')`, sets `{...}`);
+  UpdateForm sets only the changed fields of a non-frozen UDT (`SET home.street = ...`), frozen UDTs and tuples are
+  replaced whole. The grid shows UDT and tuple cells as cqlsh does (`formatStructuredValue` in `utils/format.ts`).
+  `state/udtTypes.ts` (`useUdtTypes`) loads the keyspace's types for the forms, the CQL and the grid.
 - `components/TableInfo/`; column metadata panel, with the table's indexes (kind, target, options; indexed columns
   are marked) and the materialized views built on it (`IndexesAndViews.tsx`; a view's link opens it in the data
   browser through `onBrowse`), or a view's definition. **Alter table** (not for read-only profiles, views or system

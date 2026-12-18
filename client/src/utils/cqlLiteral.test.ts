@@ -25,7 +25,8 @@ describe('valueToCqlLiteral', () => {
 
   it('renders list/set values from a JSON-encoded string', () => {
     expect(valueToCqlLiteral('["a","b"]', 'list<text>')).toBe("['a', 'b']");
-    expect(valueToCqlLiteral('[1,2,3]', 'set<int>')).toBe('[1, 2, 3]');
+    // CQL writes sets with braces (a list literal is refused for a set column).
+    expect(valueToCqlLiteral('[1,2,3]', 'set<int>')).toBe('{1, 2, 3}');
   });
 
   it('renders map values from a JSON-encoded string', () => {
@@ -211,5 +212,133 @@ describe('buildFilterSelectCql', () => {
     expect(buildFilterSelectCql('ks', 't', columns, [{ column: 'gone', operator: 'eq', value: '1' }])).toBe(
       'SELECT * FROM ks.t;',
     );
+  });
+});
+
+describe('UDT and tuple literals', () => {
+  const types = [
+    {
+      keyspace: 'shop',
+      name: 'address',
+      fields: [
+        { name: 'street', type: 'text' },
+        { name: 'zip', type: 'int' },
+        { name: 'Zip Code', type: 'text' },
+        { name: 'order', type: 'int' },
+      ],
+    },
+    {
+      keyspace: 'shop',
+      name: 'customer',
+      fields: [
+        { name: 'name', type: 'text' },
+        { name: 'home', type: 'frozen<address>' },
+        { name: 'ids', type: 'set<uuid>' },
+      ],
+    },
+  ];
+  const UUID = '11111111-1111-1111-1111-111111111111';
+
+  it('writes a UDT with its fields typed, frozen or not', () => {
+    const value = '{"street":"Main","zip":1}';
+    expect(valueToCqlLiteral(value, 'address', types)).toBe("{street: 'Main', zip: 1}");
+    expect(valueToCqlLiteral(value, 'frozen<address>', types)).toBe("{street: 'Main', zip: 1}");
+    // A decoded value (as a row holds it) too.
+    expect(valueToCqlLiteral({ street: 'Main', zip: null }, 'address', types)).toBe("{street: 'Main', zip: null}");
+  });
+
+  it('escapes quotes inside strings and quotes field names that need it', () => {
+    expect(valueToCqlLiteral({ street: "O'Brien Rd", 'Zip Code': "it's", order: 3 }, 'address', types)).toBe(
+      `{street: 'O''Brien Rd', "Zip Code": 'it''s', "order": 3}`,
+    );
+  });
+
+  it('writes tuples with each position typed', () => {
+    expect(valueToCqlLiteral('[1, "a", true, "' + UUID + '", null]', 'tuple<int, text, boolean, uuid, text>')).toBe(
+      `(1, 'a', true, ${UUID}, null)`,
+    );
+    expect(valueToCqlLiteral([7, "it's"], 'frozen<tuple<int, text>>')).toBe("(7, 'it''s')");
+  });
+
+  it('writes nested values: UDTs in UDTs, collections of UDTs and tuples, tuples of UDTs', () => {
+    expect(
+      valueToCqlLiteral(
+        { name: 'Ada', home: { street: 'Elm', zip: 2 }, ids: [UUID] },
+        'frozen<customer>',
+        types,
+      ),
+    ).toBe(`{name: 'Ada', home: {street: 'Elm', zip: 2}, ids: {${UUID}}}`);
+    expect(valueToCqlLiteral('[{"street":"A"},{"street":"B"}]', 'list<frozen<address>>', types)).toBe(
+      "[{street: 'A'}, {street: 'B'}]",
+    );
+    expect(valueToCqlLiteral('{"math":[9,true]}', 'map<text, frozen<tuple<int, boolean>>>')).toBe("{'math': (9, true)}");
+    expect(valueToCqlLiteral('[[1,"a"],[2,"b"]]', 'set<frozen<tuple<int, text>>>')).toBe("{(1, 'a'), (2, 'b')}");
+    expect(valueToCqlLiteral([1, { street: 'A' }], 'tuple<int, frozen<address>>', types)).toBe("(1, {street: 'A'})");
+    expect(valueToCqlLiteral('{"1":"one"}', 'map<int, text>')).toBe("{1: 'one'}");
+  });
+
+  it("writes a UDT the keyspace doesn't define from its JSON, and text that isn't JSON as a string", () => {
+    expect(valueToCqlLiteral('{"lat":1,"Name":"x"}', 'frozen<location>')).toBe(`{lat: 1, "Name": 'x'}`);
+    expect(valueToCqlLiteral('not json', 'frozen<location>')).toBe("'not json'");
+    expect(valueToCqlLiteral('not json', 'address', types)).toBe("'not json'");
+  });
+
+  it('builds an INSERT with UDT, tuple and list-of-UDT columns', () => {
+    const cql = buildInsertCql(
+      'shop',
+      'customers',
+      [
+        { name: 'id', cql_type: 'int', kind: 'partition_key' },
+        { name: 'home', cql_type: 'address' },
+        { name: 'pair', cql_type: 'frozen<tuple<int, text>>' },
+        { name: 'visits', cql_type: 'list<frozen<address>>' },
+      ],
+      { id: '1', home: '{"street":"Main","zip":1}', pair: '[7,"x"]', visits: '[{"street":"A"}]' },
+      types,
+    );
+    expect(cql).toBe(
+      "INSERT INTO shop.customers (id, home, pair, visits)\nVALUES (1, {street: 'Main', zip: 1}, (7, 'x'), [{street: 'A'}]);",
+    );
+  });
+
+  it('updates single fields of a non-frozen UDT, and replaces frozen UDTs and tuples whole', () => {
+    const cql = buildUpdateCql(
+      'shop',
+      'customers',
+      [
+        { name: 'id', cql_type: 'int' },
+        { name: 'home', cql_type: 'address' },
+        { name: 'work', cql_type: 'frozen<address>' },
+        { name: 'pair', cql_type: 'tuple<int, text>' },
+      ],
+      { id: 1 },
+      { work: '{"street":"Dock","zip":null}', pair: '[8,"y"]' },
+      {},
+      { types, fieldUpdates: { home: { street: "O'Hare", 'Zip Code': null } } },
+    );
+    expect(cql).toBe(
+      "UPDATE shop.customers\nSET work = {street: 'Dock', zip: null}, pair = (8, 'y'), home.street = 'O''Hare', home.\"Zip Code\" = null\nWHERE id = 1;",
+    );
+  });
+
+  it('merges changed map entries whose values are tuples or UDTs, typed', () => {
+    const cql = buildUpdateCql(
+      'shop',
+      'customers',
+      [
+        { name: 'id', cql_type: 'int' },
+        { name: 'scores', cql_type: 'map<text, frozen<tuple<int, boolean>>>' },
+        { name: 'places', cql_type: 'map<text, frozen<address>>' },
+      ],
+      { id: 1 },
+      {},
+      {
+        scores: { set: { math: '[9,true]' }, deleted: [] },
+        places: { set: { home: '{"street":"Main"}' }, deleted: ['old'] },
+      },
+      { types },
+    );
+    expect(cql).toContain("SET scores = scores + {'math': (9, true)}, places = places + {'home': {street: 'Main'}}");
+    expect(cql).toContain("DELETE places['old']");
   });
 });

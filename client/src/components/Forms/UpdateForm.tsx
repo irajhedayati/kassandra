@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { ColumnMetadata, Row, TableSchema } from '@kassandra/shared';
-import { rootCqlType } from '@kassandra/shared';
+import type { ColumnMetadata, Row, TableSchema, UdtDefinition } from '@kassandra/shared';
+import { parseCqlType, rootCqlType } from '@kassandra/shared';
+import { useUdtTypes } from '../../state/udtTypes.js';
+import { toDraft, toJson } from './fields/structured.js';
 import { getSchema } from '../../api/schema.js';
 import { getMetadata } from '../../api/metadata.js';
 import { useCqlDraft } from '../../state/cqlDraft.js';
@@ -48,6 +50,47 @@ function splitKeysAndScalarUpdates(
   return { keys, scalarUpdates };
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * The fields of each changed non-frozen UDT column that differ from the row:
+ * column → field → new value. Those columns are then updated field by field
+ * (`SET home.street = ...`); frozen UDTs, tuples and everything else are
+ * replaced whole. The original is read the way the editor reads it, so a
+ * field left alone never counts as changed.
+ */
+function udtFieldUpdates(
+  schema: TableSchema,
+  values: Record<string, string>,
+  initial: Row,
+  changedColumns: Set<string>,
+  types: readonly UdtDefinition[],
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const col of schema.columns) {
+    if (!changedColumns.has(col.name)) continue;
+    const node = parseCqlType(col.cql_type, types);
+    if (node.kind !== 'udt' || node.frozen) continue;
+    let next: unknown;
+    try {
+      next = JSON.parse(values[col.name] ?? '');
+    } catch {
+      continue;
+    }
+    const before = initial[col.name];
+    // A UDT that was null (or is cleared) is written whole.
+    if (!isPlainObject(next) || !isPlainObject(before)) continue;
+    const was = toJson(node, toDraft(node, before)) as Record<string, unknown>;
+    const fields: Record<string, unknown> = {};
+    for (const f of node.fields) {
+      if (JSON.stringify(next[f.name] ?? null) !== JSON.stringify(was[f.name] ?? null)) fields[f.name] = next[f.name];
+    }
+    out[col.name] = fields;
+  }
+  return out;
+}
+
 /**
  * Schema-driven UPDATE form. Used by RowDetail. Primary-key fields are
  * rendered disabled; instead of updating directly, generates the
@@ -72,6 +115,7 @@ export function UpdateForm(props: Props) {
   });
 
   const effectiveMetadata = metadata ?? metadataQuery.data;
+  const { types } = useUdtTypes(schemaQuery.data);
 
   if (schemaQuery.isLoading) {
     return <div className="text-sm text-slate-500">Loading schema…</div>;
@@ -121,6 +165,17 @@ export function UpdateForm(props: Props) {
             initial,
             diff.changedColumns,
           );
+          const fieldUpdates = udtFieldUpdates(schema, values, initial, diff.changedColumns, types);
+          for (const name of Object.keys(fieldUpdates)) delete scalarUpdates[name];
+          const hasFieldChanges = Object.values(fieldUpdates).some((f) => Object.keys(f).length > 0);
+          if (
+            Object.keys(scalarUpdates).length === 0 &&
+            !hasFieldChanges &&
+            Object.keys(diff.mapDiffs).length === 0
+          ) {
+            setErrorMessage('No columns changed.');
+            return;
+          }
           const cql = buildUpdateCql(
             schema.keyspace,
             schema.table_name,
@@ -128,6 +183,7 @@ export function UpdateForm(props: Props) {
             keys,
             scalarUpdates,
             diff.mapDiffs,
+            { types, fieldUpdates },
           );
           pushQuery(cql);
           setInfoMessage('UPDATE statement sent to the CQL editor below; review and execute it there.');

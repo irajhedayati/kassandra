@@ -8,9 +8,10 @@
  *  - list -> JSON.stringify(value)
  *  - blob -> hex string
  *  - timestamp / date / time -> ISO string
+ *  - UDTs and tuples (and collections of them) -> as cqlsh shows them, see formatStructuredValue
  */
 
-import { rootCqlType } from '@kassandra/shared';
+import { rootCqlType, type CqlTypeNode } from '@kassandra/shared';
 
 const HEX_TABLE: string[] = Array.from({ length: 256 }, (_, i) =>
   i.toString(16).padStart(2, '0'),
@@ -115,4 +116,62 @@ export function formatValueForEdit(value: unknown, cqlType: string): string {
     return typeof value === 'string' ? value : String(value);
   }
   return formatValueForDisplay(value, cqlType);
+}
+
+/** Types whose values cqlsh quotes inside a UDT, tuple or collection. */
+const QUOTED_TYPES = new Set(['text', 'varchar', 'ascii']);
+
+/** Whether a value of type `node` has a UDT or tuple in it (and is then shown with formatStructuredValue). */
+export function containsStructured(node: CqlTypeNode): boolean {
+  switch (node.kind) {
+    case 'udt':
+    case 'tuple':
+      return true;
+    case 'list':
+    case 'set':
+      return containsStructured(node.element);
+    case 'map':
+      return containsStructured(node.key) || containsStructured(node.value);
+    default:
+      return false;
+  }
+}
+
+/**
+ * A value of type `node` as cqlsh shows it: `{street: 'Main St', zip: 12345}`
+ * for a UDT, `(1, 'a')` for a tuple, `[...]` / `{...}` / `{k: v}` for
+ * collections, each part in its own type's display format (text quoted,
+ * blobs as 0x..., `null` for a missing value).
+ */
+export function formatStructuredValue(node: CqlTypeNode, value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  switch (node.kind) {
+    case 'primitive': {
+      if (node.name === 'blob') return `0x${bytesToHex(value)}`;
+      const text = formatValueForDisplay(value, node.name);
+      return QUOTED_TYPES.has(node.name) ? `'${text.replace(/'/g, "''")}'` : text;
+    }
+    case 'list':
+    case 'set': {
+      const items = (Array.isArray(value) ? value : [value]).map((v) => formatStructuredValue(node.element, v));
+      return node.kind === 'list' ? `[${items.join(', ')}]` : `{${items.join(', ')}}`;
+    }
+    case 'map': {
+      if (!isPlainObject(value)) return safeStringify(value, false);
+      const entries = Object.entries(value).map(
+        ([k, v]) => `${formatStructuredValue(node.key, k)}: ${formatStructuredValue(node.value, v)}`,
+      );
+      return `{${entries.join(', ')}}`;
+    }
+    case 'tuple': {
+      const items = Array.isArray(value) ? value : [value];
+      return `(${node.elements.map((e, i) => formatStructuredValue(e, items[i])).join(', ')})`;
+    }
+    case 'udt': {
+      if (!isPlainObject(value)) return safeStringify(value, false);
+      return `{${node.fields.map((f) => `${f.name}: ${formatStructuredValue(f.type, value[f.name])}`).join(', ')}}`;
+    }
+    case 'unknown':
+      return typeof value === 'string' ? value : safeStringify(value, false);
+  }
 }
