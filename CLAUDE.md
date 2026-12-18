@@ -155,6 +155,10 @@ legacy/  ; original Python/Streamlit app (reference only)
   keyspaces) opens `Dialogs/AlterTableDialog.tsx`: add / drop / rename columns and change the options (prefilled from
   the schema's `options`), a preview of `planAlterTable()` steps that disables Apply while one is invalid, and a report
   of each statement after Apply. `Dialogs/tableForm.ts` holds the type pickers shared with the create table dialog.
+  **Truncate** / **Drop table** here and **Drop keyspace** in the keyspace panel (same conditions) open
+  `Dialogs/DestructiveSchemaDialog.tsx`: it says what is lost, shows the statement, and confirms (button or Enter) only
+  once the exact name is typed; afterwards the rows or sidebar lists reload and the dropped object is deselected when
+  the dialog closes.
 - `components/KeyspaceInfo/`; `KeyspacePanel`, opened from the info button next to the keyspace in the header and
   shown in the main pane until the selection changes: replication, types (with the tables using them), functions
   (body in a read-only Monaco view) and aggregates from `GET /api/schema/keyspaces/:ks/objects`, each with Show CQL

@@ -4,8 +4,9 @@
  * and its indexes and the materialized views built on it are listed after the
  * columns (a view opens in the data browser through `onBrowse`). For a
  * materialized view it shows the base table (a link that selects it) and the
- * view's WHERE clause instead. Alter table opens AlterTableDialog, except for
- * read-only profiles, views and system keyspaces (which the server refuses).
+ * view's WHERE clause instead. Alter table opens AlterTableDialog, and
+ * Truncate / Drop table the typed-confirmation DestructiveSchemaDialog, except
+ * for read-only profiles, views and system keyspaces (which the server refuses).
  *
  * Edits are held in local draft state and only persisted when the user
  * clicks Save; Cancel discards them and reverts to the last saved metadata.
@@ -31,6 +32,7 @@ import { MapSchemaEditor } from '../Dialogs/MapSchemaEditor.js';
 import { ImportSchemaDialog } from '../Dialogs/ImportSchemaDialog.js';
 import { ShowCqlDialog } from '../Dialogs/ShowCqlDialog.js';
 import { AlterTableDialog } from '../Dialogs/AlterTableDialog.js';
+import { DestructiveSchemaDialog } from '../Dialogs/DestructiveSchemaDialog.js';
 import { useConnectionStatus } from '../../state/connection.js';
 import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
 import { useSelection } from '../../state/selection.js';
@@ -93,6 +95,7 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
   const [importOpen, setImportOpen] = useState(false);
   const [cqlOpen, setCqlOpen] = useState(false);
   const [alterOpen, setAlterOpen] = useState(false);
+  const [destructive, setDestructive] = useState<'truncate_table' | 'drop_table' | null>(null);
   const readOnly = !!useConnectionStatus().data?.readOnly;
   const [enumDrafts, setEnumDrafts] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<Record<string, ColumnMetadata>>({});
@@ -265,6 +268,26 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
             >
               Alter table
             </button>
+          )}
+          {canAlter && (
+            <>
+              <button
+                type="button"
+                onClick={() => setDestructive('truncate_table')}
+                title="Delete every row of the table, keeping its schema"
+                className="rounded border border-red-300 dark:border-red-800 bg-white px-3 py-1.5 text-sm text-red-700 dark:text-red-300 hover:bg-red-50"
+              >
+                Truncate
+              </button>
+              <button
+                type="button"
+                onClick={() => setDestructive('drop_table')}
+                title="Delete the table and all its data"
+                className="rounded border border-red-300 dark:border-red-800 bg-white px-3 py-1.5 text-sm text-red-700 dark:text-red-300 hover:bg-red-50"
+              >
+                Drop table
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -464,6 +487,10 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
         }
       />
       <ShowCqlDialog target={cqlOpen ? { keyspace, table } : null} onClose={() => setCqlOpen(false)} />
+      <DestructiveSchemaDialog
+        action={canAlter && destructive ? { kind: destructive, schema: schemaQuery.data } : null}
+        onClose={() => setDestructive(null)}
+      />
       {canAlter && alterOpen && (
         <AlterTableDialog open schema={schemaQuery.data} onClose={() => setAlterOpen(false)} />
       )}
