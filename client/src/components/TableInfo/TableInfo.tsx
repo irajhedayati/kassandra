@@ -18,6 +18,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ColumnInfo,
   ColumnMetadata,
+  IndexInfo,
   MapSchemaEntry,
   TableSchema,
 } from '@kassandra/shared';
@@ -36,7 +37,8 @@ import { DestructiveSchemaDialog } from '../Dialogs/DestructiveSchemaDialog.js';
 import { useConnectionStatus } from '../../state/connection.js';
 import { OptionDropdown, type DropdownOption } from '../OptionDropdown.js';
 import { useSelection } from '../../state/selection.js';
-import { IndexedMarker, TableIndexes, TableViews, indexedColumns } from './IndexesAndViews.js';
+import { DropIndexDialog, IndexedMarker, TableIndexes, TableViews, indexedColumns } from './IndexesAndViews.js';
+import { CreateIndexDialog } from '../Dialogs/CreateIndexDialog.js';
 
 interface Props {
   keyspace: string;
@@ -96,6 +98,8 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
   const [cqlOpen, setCqlOpen] = useState(false);
   const [alterOpen, setAlterOpen] = useState(false);
   const [destructive, setDestructive] = useState<'truncate_table' | 'drop_table' | null>(null);
+  const [createIndexOpen, setCreateIndexOpen] = useState(false);
+  const [dropping, setDropping] = useState<IndexInfo | null>(null);
   const readOnly = !!useConnectionStatus().data?.readOnly;
   const [enumDrafts, setEnumDrafts] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState<Record<string, ColumnMetadata>>({});
@@ -451,7 +455,10 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
       {/* Cassandra allows neither indexes nor views on a view. */}
       {!view && (
         <>
-          <TableIndexes indexes={indexes} />
+          <TableIndexes
+            indexes={indexes}
+            {...(canAlter ? { onCreate: () => setCreateIndexOpen(true), onDrop: setDropping } : {})}
+          />
           <TableViews views={schemaQuery.data.views ?? []} onBrowse={onBrowse ?? setTable} />
         </>
       )}
@@ -487,6 +494,10 @@ export function TableInfo({ keyspace, table, onBrowse }: Props) {
         }
       />
       <ShowCqlDialog target={cqlOpen ? { keyspace, table } : null} onClose={() => setCqlOpen(false)} />
+      {canAlter && createIndexOpen && (
+        <CreateIndexDialog open schema={schemaQuery.data} onClose={() => setCreateIndexOpen(false)} />
+      )}
+      <DropIndexDialog keyspace={keyspace} table={table} index={canAlter ? dropping : null} onClose={() => setDropping(null)} />
       <DestructiveSchemaDialog
         action={canAlter && destructive ? { kind: destructive, schema: schemaQuery.data } : null}
         onClose={() => setDestructive(null)}

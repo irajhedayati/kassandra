@@ -84,11 +84,11 @@ describe('TableInfo indexes and views', () => {
     const indexes = await screen.findByRole('region', { name: 'Indexes' });
     expect(within(indexes).getByRole('heading')).toHaveTextContent('Indexes (5)');
     expect(within(indexes).getAllByRole('row').slice(1).map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
-      ['orders_status', 'SAI', 'status', 'case_sensitive = false'],
-      ['orders_status_legacy', 'Secondary', 'status', '—'],
-      ['orders_tags', 'Secondary', 'tagsVALUES', '—'],
-      ['orders_scores', 'SASI', 'scoresENTRIES', '—'],
-      ['orders_notes', 'CustomLuceneIndex', 'notes', 'analyzer = standardmode = CONTAINS'],
+      ['orders_status', 'SAI', 'status', 'case_sensitive = false', 'Drop'],
+      ['orders_status_legacy', 'Secondary', 'status', '—', 'Drop'],
+      ['orders_tags', 'Secondary', 'tagsVALUES', '—', 'Drop'],
+      ['orders_scores', 'SASI', 'scoresENTRIES', '—', 'Drop'],
+      ['orders_notes', 'CustomLuceneIndex', 'notes', 'analyzer = standardmode = CONTAINS', 'Drop'],
     ]);
     expect(within(indexes).getByText('LuceneIndex')).toHaveAttribute('title', 'com.example.LuceneIndex');
 
@@ -132,7 +132,7 @@ describe('TableInfo indexes and views', () => {
     render(orders());
 
     const indexes = await screen.findByRole('region', { name: 'Indexes' });
-    expect(indexes).toHaveTextContent('Indexes (0)This table has no secondary indexes.');
+    expect(indexes).toHaveTextContent('Indexes (0)Create indexThis table has no secondary indexes.');
     expect(screen.getByRole('region', { name: 'Materialized views' })).toHaveTextContent(
       'Materialized views (0)No materialized views are built on this table.',
     );
