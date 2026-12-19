@@ -36,6 +36,8 @@ interface Props {
   schema: TableSchema;
   /** The column to start with (e.g. the one the data browser's hint is about). */
   initialColumn?: string;
+  /** Its target to start with, when the column's type allows it (e.g. `keys` for a CONTAINS KEY filter). */
+  initialTarget?: CreateIndexTarget;
   onClose: () => void;
 }
 
@@ -64,7 +66,7 @@ function suggestedName(table: string, column: string, target: CreateIndexTarget)
     : suggestIndexName(table, column);
 }
 
-export function CreateIndexDialog({ open, schema, initialColumn, onClose }: Props) {
+export function CreateIndexDialog({ open, schema, initialColumn, initialTarget, onClose }: Props) {
   const queryClient = useQueryClient();
   const { keyspace, table_name: table } = schema;
   const columns = indexableColumns(schema);
@@ -81,7 +83,10 @@ export function CreateIndexDialog({ open, schema, initialColumn, onClose }: Prop
   const version = capabilities?.dseVersion ? `DSE ${capabilities.dseVersion}` : (capabilities?.releaseVersion ?? null);
 
   const [column, setColumn] = useState(start?.name ?? '');
-  const [target, setTarget] = useState<CreateIndexTarget>(start ? indexTargetsFor(start.cql_type)[0]! : 'column');
+  const [target, setTarget] = useState<CreateIndexTarget>(() => {
+    const allowed = start ? indexTargetsFor(start.cql_type) : ['column' as const];
+    return initialTarget && allowed.includes(initialTarget) ? initialTarget : allowed[0]!;
+  });
   // Null until the capabilities arrive (then SAI where supported), or until picked.
   const [chosenKind, setKind] = useState<CreateIndexKind | null>(null);
   const kind: CreateIndexKind = chosenKind ?? (sai ? 'sai' : 'secondary');

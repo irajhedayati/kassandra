@@ -36,7 +36,12 @@ import type {
   Row,
   RowMeta,
 } from '@kassandra/shared';
-import { parseCqlType, rootCqlType, supportsTtlWritetime, withMetaColumns } from '@kassandra/shared';
+import { isSystemKeyspace, parseCqlType, rootCqlType, supportsTtlWritetime, withMetaColumns } from '@kassandra/shared';
+import { unindexedFilters, type UnindexedFilter } from '../../utils/allowFiltering.js';
+import { useFilterHintDismissed } from '../../state/filterHint.js';
+import { useConnectionStatus } from '../../state/connection.js';
+import { AllowFilteringNote } from './AllowFilteringNote.js';
+import { CreateIndexDialog } from '../Dialogs/CreateIndexDialog.js';
 import { containsStructured, formatStructuredValue } from '../../utils/format.js';
 import { useUdtTypes } from '../../state/udtTypes.js';
 import { readRows } from '../../api/data.js';
@@ -90,6 +95,9 @@ export function DataGrid({ keyspace, table }: Props) {
   const [sort, setSort] = useState<SortState | null>(null);
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
   const [showMeta, setShowMeta] = useTtlWritetime(keyspace, table);
+  const [hintDismissed, dismissHint] = useFilterHintDismissed(keyspace, table);
+  const [indexFor, setIndexFor] = useState<UnindexedFilter | null>(null);
+  const readOnly = !!useConnectionStatus().data?.readOnly;
 
   const currentPagingState = pageStack[pageStack.length - 1] ?? null;
 
@@ -466,6 +474,23 @@ export function DataGrid({ keyspace, table }: Props) {
             </button>
           </div>
         </form>
+      )}
+      {!hintDismissed && (
+        <AllowFilteringNote
+          unindexed={unindexedFilters(schema, filters)}
+          // Indexes can't be created on a view, in a system keyspace, or from a read-only profile.
+          {...(!readOnly && !schema.view && !isSystemKeyspace(keyspace) ? { onCreateIndex: setIndexFor } : {})}
+          onDismiss={dismissHint}
+        />
+      )}
+      {indexFor && (
+        <CreateIndexDialog
+          open
+          schema={schema}
+          initialColumn={indexFor.column}
+          initialTarget={indexFor.target}
+          onClose={() => setIndexFor(null)}
+        />
       )}
       {cqlSent && (
         <div className="rounded border border-blue-200 dark:border-blue-800 bg-blue-50 px-3 py-2 text-sm text-blue-700 dark:text-blue-300">
