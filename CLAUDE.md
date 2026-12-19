@@ -151,7 +151,10 @@ legacy/  ; original Python/Streamlit app (reference only)
   scale instead of `slate-*`.
 - `api/client.ts`; typed fetch wrapper; throws `ApiError` on non-OK responses.
 - `components/Sidebar/`; `ConnectionPanel`, `SchemaNavigator`.
-- `components/DataGrid/`; paginated table view.
+- `components/DataGrid/`; paginated table view. When the applied filters include a column that is neither a key column
+  nor indexed for that operator (`utils/allowFiltering.ts#unindexedFilters`), `AllowFilteringNote` explains the
+  ALLOW FILTERING cost above the grid, with a **Create index** shortcut per column (CreateIndexDialog with the column
+  and target preset; not for read-only profiles, views or system keyspaces). Dismissed per table (`state/filterHint.ts`).
 - `components/Forms/`; schema-driven dynamic form (insert/update). UDT and tuple columns, and lists, sets and maps of
   them, get field-by-field editors (`fields/StructuredField.tsx`: `UdtField`, `TupleField`,
   `StructuredCollectionField`, nesting through `ValueEditor`, native types through `PrimitiveInput`), from
