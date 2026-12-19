@@ -18,11 +18,18 @@ Streamlit are no longer needed to run the current application.
 - **Per-tab connections**: Each browser tab has its own connection, so you can work with several clusters at once.
 - **Datacenter-aware routing**: Prefer a local datacenter and fall back to remote ones only when needed. Datacenter
   names autocomplete from the connected cluster, and an unknown name is rejected with the list of valid ones.
-- **Schema explorer**: Search keyspaces and tables, refresh schema lists, and favorite keyspaces.
-- **Show CQL**: See a table's `CREATE TABLE` and `CREATE INDEX` statements, or a keyspace's `CREATE KEYSPACE`, laid out
-  like `cqlsh DESCRIBE`; copy them or open them in the CQL editor.
+- **Schema explorer**: Search keyspaces, tables and materialized views, refresh schema lists, and favorite keyspaces.
+- **Materialized views**: Browse views like tables (read-only), and see each view's base table and `WHERE` clause.
+- **Keyspace panel**: See a keyspace's replication, user-defined types (and the tables using them), functions and
+  aggregates, each with its CQL.
+- **Show CQL**: See the `CREATE` statements of a table (with its indexes and views), a view, or a keyspace (with its
+  types, functions and aggregates), laid out like `cqlsh DESCRIBE`; copy them or open them in the CQL editor.
 - **Keyspace and table creation**: Create keyspaces and tables from guided dialogs with validation, built-in help, and a
   live CQL preview.
+- **Schema changes**: Alter tables (add, drop and rename columns, change options) and keyspaces (replication, durable
+  writes); truncate and drop tables and keyspaces after typing their name.
+- **Indexes**: See a table's indexes, create secondary or SAI indexes (on collections too), drop them, and get a hint
+  with a shortcut when a filter needs `ALLOW FILTERING`.
 - **Data browser**: Browse paginated rows, apply column filters (including map keys and values), sort and filter the
   loaded page, copy rows as MD, CSV, TSV, or JSON, export the whole table or filtered view to a file, and open
   individual records in a details dialog.
@@ -31,7 +38,8 @@ Streamlit are no longer needed to run the current application.
 - **Export to a file**: Download a whole table, a filtered view, or a query's result as CSV, TSV, JSON, or NDJSON,
   streamed page by page from the server, with an optional row limit.
 - **Schema-driven forms**: Generate INSERT and UPDATE statements for review and execution in the CQL editor, with
-  type-aware inputs and entry-by-entry editors for map, list, and set columns.
+  type-aware inputs, entry-by-entry editors for map, list, and set columns, and field-by-field editors for user-defined
+  types and tuples.
 - **Record deletion**: Delete a selected row after confirmation.
 - **Prepared statements**: Values are always bound as parameters, never pasted into the CQL text.
 - **CQL editor**: Write queries with syntax highlighting and completion, run several `;`-separated statements one by
@@ -39,6 +47,7 @@ Streamlit are no longer needed to run the current application.
   took.
 - **Consistency per query**: Run a query at another consistency level, or another serial consistency for lightweight
   transactions, without editing the profile.
+- **Query tracing**: Trace a run and see each statement's coordinator, duration, and the steps on every node.
 - **Query history**: Every run of the editor is kept per connection profile; search it, reopen a query with its
   parameters, or save it.
 - **CQL formatting**: Reformat a query for readability with one click.
@@ -286,6 +295,32 @@ connection profile and appear first in the keyspace selector.
 Click the **</>** button beside the keyspace selector to see the keyspace's `CREATE KEYSPACE` statement (see
 [Showing a table's CQL](#showing-a-tables-cql)).
 
+#### Materialized views
+
+When a keyspace has materialized views, the table selector lists them under **Views**, after its tables under
+**Tables** (and reads *Select table or view*). Open a view like a table: the grid, filters, paging, **Copy** and
+**Export** work the same, and a small *view* badge follows its name in the top bar.
+
+Views are read-only: Cassandra keeps each one in sync with its base table, so rows are inserted, edited and deleted in
+the base table. A view has no **Insert Record** tab, and its row details have no **Edit** or **Delete**. In
+[Table Info](#6-table-info), a view shows its base table, as a link that opens it, and its `WHERE` clause.
+
+#### Keyspace panel
+
+Click the **ⓘ** button next to the keyspace in the top bar to open the keyspace panel in place of the table; click it
+again, click **×**, or select another table to close it. It shows:
+
+- **Replication**: the strategy, the replication factor or the replicas of each datacenter, and durable writes.
+- **User-defined types**: each type's fields and their types, and the tables that use it, directly or through another
+  type.
+- **Functions**: each function's signature, return type, language, what it does with null input, and its body.
+- **Aggregates**: each aggregate's state function, state type, final function, initial condition and return type.
+
+Each type, function and aggregate has **Show CQL** (its `CREATE` statement) and **Copy**; **Show CQL** at the top shows
+the whole keyspace. Sections without objects say so. Unless the profile is read-only or the keyspace is one of
+Cassandra's own, the panel also has **Alter keyspace** and **Drop keyspace** (see
+[Changing and dropping keyspaces and tables](#changing-and-dropping-keyspaces-and-tables)).
+
 ![Data Browser with column filters and pagination](data_browser.png)
 
 #### Data grid controls
@@ -293,6 +328,12 @@ Click the **</>** button beside the keyspace selector to see the keyspace's `CRE
 - **Filtering**: Enter values in the column fields above the grid, then click **Apply**. Click **Clear** to remove
   filters. Most columns use equality filters; map columns also offer *Key = value*, *Contains key*, and *Contains
   value*. The generated query uses `ALLOW FILTERING`, which can scan substantial data for non-key columns.
+- **ALLOW FILTERING note**: When an applied filter is on a column that is neither part of the primary key nor indexed
+  for that filter, a note above the grid names the column and explains that Cassandra reads the table and drops the
+  rows that don't match, which on a large table can scan every partition. **Create index on …** opens
+  [Create index](#indexes) for that column (with the map's keys or entries for those filters). An index on a map's
+  values doesn't serve a *Contains key* filter, for example. Click **×** to stop showing the note for that table; it is
+  remembered in this browser.
 - **Generate CQL**: Next to **Apply**, sends a `SELECT` with the *applied* filters (not edits you have not applied yet)
   to the CQL editor below, where you can review, change and run it.
 - **Sort and filter the loaded page**: Click a column header to sort ascending, click again for descending, and a third
@@ -356,6 +397,44 @@ options, and a **CQL preview** showing the statement that will run. Names are cr
 
 ![Creating a table](images/create-table.gif)
 
+#### Changing and dropping keyspaces and tables
+
+These actions are not offered for read-only profiles or for Cassandra's system keyspaces (the server refuses them too),
+and the table actions are not offered for materialized views.
+
+**Alter a table**: click **Alter table** in [Table Info](#6-table-info).
+
+- **Columns** lists the current columns. Type a new name in **rename to…** to rename a primary key column (only those
+  can be renamed), or tick **Drop** to drop a regular or static column and its data.
+- **+ Add column** adds a regular or static column of any type, with element types and `frozen` for collections.
+- **Table options** starts at the table's current comment, default TTL, GC grace, compaction, compression and caching;
+  only the ones you change are altered.
+- The **CQL preview** has one `ALTER TABLE` statement per change. A change that can't be made is explained in its place,
+  for example a key column to drop, an existing column to add again (Cassandra can't change a column's type), a static
+  column on a table without clustering columns, or an indexed column; **Apply** stays disabled until it is fixed.
+- **Apply** runs the statements in order and lists each one as applied, failed (with Cassandra's error) or skipped
+  after a failure. Table Info and the sidebar refresh. Kassandra drops the [column settings](#6-table-info) of dropped
+  columns and moves those of renamed ones.
+
+**Alter a keyspace**: click **Alter keyspace** in the [keyspace panel](#keyspace-panel). The dialog has the controls of
+**Create keyspace**, filled in with the current replication and durable writes, and changes only what you edit. After a
+replication change, run a full repair (`nodetool repair -full`) on each node before reading at the new consistency
+level; for a new datacenter, run `nodetool rebuild -- <existing datacenter>` on its nodes instead; where replicas were
+removed, `nodetool cleanup` frees the space. The dialog says which apply.
+
+**Truncate or drop**: **Truncate** and **Drop table** in Table Info, and **Drop keyspace** in the keyspace panel, explain
+what is lost and show the statement. Type the table or keyspace name exactly to enable the button (and **Enter**).
+
+- **Truncate** deletes every row, on every node, and the rows of the table's views; the table stays. Unless
+  `auto_snapshot` is turned off, each node keeps a snapshot of what it deletes.
+- **Drop table** deletes the table, its data and its indexes, and Kassandra's column settings for it. A table with
+  materialized views can't be dropped until they are.
+- **Drop keyspace** deletes the keyspace and everything in it; Kassandra also forgets it as a favorite.
+
+Afterwards the dropped table or keyspace is deselected and the sidebar refreshes. If the nodes didn't agree on the new
+schema within the driver's wait (10 seconds by default), the dialogs say so: the change is made, but some nodes may not
+see it yet.
+
 ### 3. Inserting, Updating, and Deleting Records
 
 #### Inserting records
@@ -387,10 +466,23 @@ options, and a **CQL preview** showing the statement that will run. Names are cr
 
 **List columns.** Lists of primitive types show one input per item. Use **+ Add item** to append an item and **×**
 to remove one. Inputs match the element type (such as numbers, dates, or booleans); configured enums use dropdowns.
-Nested collections, sets, and tuples use a JSON-array field. When editing an existing row, click **Generate CQL**,
-review the statements, and execute them to save the changes.
+Sets and nested collections use a JSON-array field. When editing an existing row, click **Generate CQL**, review the
+statements, and execute them to save the changes.
 
 ![Editing a list of phone numbers](images/list-editor.gif)
+
+**User-defined type and tuple columns.** A UDT column shows one labelled input per field (with the field's type), and a
+tuple column one input per position (**#1**, **#2**, …). Each uses the input of its type: numbers, dates, checkboxes,
+UUIDs and so on, and the same editors again for a UDT or tuple inside a UDT. Lists and sets of UDTs or tuples have
+**+ Add item**, and maps whose values are UDTs or tuples **+ Add entry**, each item with these editors. When you edit
+a row, every field starts at its current value; empty fields are written as `null`.
+
+- Frozen and non-frozen UDTs are edited the same way. When updating, a non-frozen UDT sets only the fields you changed
+  (`SET home.street = 'High'`); a frozen UDT and a tuple are replaced whole.
+- The generated CQL writes UDT literals (`{street: 'Main', zip: 1}`, field names quoted when needed) and tuple
+  literals (`(1, 'a')`).
+- Kassandra reads the keyspace's types for these editors. A type it can't find, and types without an editor (such as
+  `vector`), are edited as JSON.
 
 #### Updating records
 
@@ -428,9 +520,13 @@ You can use it before selecting a table, including to create keyspaces or tables
    Use **Next page** when more results are available.
 5. The line under the results shows when the run started and how long it took.
 
-When the editor is too narrow for its toolbar, **Format CQL**, **Save query**, **Saved queries** and **History** move
-into the **⋯** menu next to **Execute Query**, and if that is not enough the consistency selectors follow as submenus.
-**Execute Query** and **Next page** always stay in the toolbar.
+When the editor is too narrow for its toolbar, **Format CQL**, **Save query**, **Saved queries**, **History** and
+**Enable Tracing** move into the **⋯** menu next to **Execute Query** (tracing as an item with a check mark when on),
+and if that is not enough the consistency selectors follow as submenus. **Execute Query** and **Next page** always stay
+in the toolbar.
+
+The editor pane takes at most three quarters of the window height and scrolls when its results (or a trace) are longer,
+with the toolbar pinned to its top.
 
 ![Executing queries in the CQL Editor](3.cql-editor.gif)
 
@@ -499,6 +595,24 @@ profile. Changing it doesn't edit the profile.
 ![Choosing the consistency level of a run](images/consistency-per-query1.png)
 
 ![Choosing the serial consistency of a run](images/consistency-per-query2.png)
+
+#### Tracing
+
+Turn on **Enable Tracing** next to **Execute Query** to run every statement of the next runs with tracing, including
+**Next page**. Cassandra then records the steps each node takes for the statement in `system_traces`. Tracing adds
+writes on the cluster, so the switch starts off in every new editor.
+
+- Each traced statement gets a **Trace** link in the execution report, and the trace of the last one opens under the
+  results. Click another statement's **Trace** link to see its trace, or **×** to close it.
+- The trace shows the **Coordinator**, the total **Duration**, the **Request**, when it **Started**, how many **Nodes**
+  and **Events** it involved, and its **Parameters**.
+- Below, the events are grouped by node, the coordinator first. Each has its elapsed time on that node, the time the
+  step took, a bar on the trace's time scale, the activity and the thread. Steps that take at least a fifth of the
+  trace are highlighted.
+- **Copy as text** copies the trace, laid out the same way.
+- Cassandra writes traces in the background, so right after a statement its trace may not be complete yet. Kassandra
+  waits a few seconds; if the trace is still being written, it says *Trace not ready yet*: click **Retry** a moment
+  later. Traces are kept for 24 hours.
 
 #### Parameters
 
@@ -586,7 +700,7 @@ Press **/** anywhere outside a text field to open the shortcut list; **Esc** clo
 | `Cmd`/`Ctrl` + `Enter` | Execute the statements in the CQL editor                    |
 | `Option`/`Alt` + `D`   | Delete the row open in the details dialog (asks to confirm) |
 | `↑` / `↓`, `Enter`     | Choose a query in **History** and open it in the editor     |
-| `Enter`                | Confirm the open dialog (OK, Create, Save, Delete, Import)  |
+| `Enter`                | Confirm the dialog (Truncate, Drop: once the name is typed) |
 | `Esc`                  | Close the shortcut list                                     |
 
 Some browsers, Safari among them, keep `Cmd`/`Ctrl` + `D` (bookmark) and `Cmd`/`Ctrl` + `T` (new tab) for themselves;
@@ -616,12 +730,51 @@ Settings are kept per connection and table. To reuse them, for example for the s
 configuration directory). The file must be valid metadata and every column in it must exist in the current table; if the
 table already has settings, they are replaced only after you confirm.
 
+Next to **Show CQL**, **Alter table**, **Truncate** and **Drop table** change the table (see
+[Changing and dropping keyspaces and tables](#changing-and-dropping-keyspaces-and-tables)); they are not offered for
+read-only profiles, views or system keyspaces.
+
+#### Indexes
+
+Below the columns, **Indexes** lists the table's indexes:
+
+- **Name** and **Kind**: *Secondary*, *SAI* (storage-attached), *SASI*, or *Custom* with its class.
+- **Target**: the indexed column, with **KEYS**, **VALUES**, **ENTRIES** or **FULL** when the index covers part of a
+  collection.
+- **Options**: any other index options.
+
+Indexed columns are marked *indexed* in the column list; hover the mark for the index names.
+
+**Create index** (not for read-only profiles, views or system keyspaces) opens a dialog:
+
+1. Choose the **Column**. Counters and a table's only partition key column can't be indexed, so they aren't offered;
+   columns already indexed are marked.
+2. For a map, choose what to index: its **Values**, **Keys** or **Entries** (a key and its value). A list or set is
+   indexed on its values, and a frozen collection as a whole.
+3. Choose the **Kind**. **SAI** is offered first on clusters that support it (Cassandra 5.0 and later, DSE 6.8 and
+   later): it is smaller, suits columns with many distinct values, and supports range queries on numbers and dates.
+   Elsewhere the dialog starts at **Secondary** and says which version the cluster runs.
+4. Keep the suggested **Name** (`<table>_<column>_idx`) or type another, and tick **IF NOT EXISTS** if needed.
+5. The **CQL preview** shows the statement, or explains what is wrong (for example, a column already indexed for that
+   target). Click **Create**; the index appears in the list.
+
+The **?** guide explains when an index helps and what it costs: every write also updates it, it takes disk space on
+each node, and a query on the index alone still asks every node. **Drop**, next to each index, removes it after
+confirmation; the table's data stays.
+
+#### Views of a table
+
+**Materialized views** lists the views built on the table, with their `WHERE` clause; click one to open it in the data
+browser. For a view, Table Info is titled **View Schema** and shows the base table, as a link that selects it, whether
+the view has all its columns, and its `WHERE` clause, instead of indexes and views (a view can have neither).
+
 #### Showing a table's CQL
 
 Click **Show CQL** to see the `CREATE TABLE` statement of the table, with its clustering order and every table option
 (compaction, compression, caching, TTL, GC grace and so on), followed by a `CREATE INDEX` statement for each of its
-secondary indexes. It is rebuilt from `system_schema` and laid out like `cqlsh DESCRIBE`, so it runs unchanged in `cqlsh`
-to recreate the table, for example on another cluster. Types the table uses (`CREATE TYPE`) are not included.
+indexes and a `CREATE MATERIALIZED VIEW` statement for each view built on it. For a view, it shows the view's
+`CREATE MATERIALIZED VIEW`. It is rebuilt from `system_schema` and laid out like `cqlsh DESCRIBE`, so it runs unchanged in
+`cqlsh` to recreate the table, for example on another cluster. Types the table uses are in the keyspace's CQL.
 
 ![Show CQL in the Table Info tab](images/show-table-def1.png)
 
@@ -631,7 +784,9 @@ to recreate the table, for example on another cluster. Types the table uses (`CR
 
 ![The CREATE TABLE statement of a table](images/show-table-def2.png)
 
-The **</>** button beside the keyspace selector does the same for the keyspace's `CREATE KEYSPACE` statement.
+The **</>** button beside the keyspace selector does the same for the keyspace: its `CREATE KEYSPACE` statement,
+followed by a `CREATE TYPE` for each user-defined type (each after the types it uses), then its functions and
+aggregates. The tables have their own.
 
 ## Configuration
 
@@ -738,6 +893,8 @@ Upgrading from 1.6.0 adds the [Read-only](#read-only-profiles) setting to every 
 existing profiles stay writable, and adds the storage for the query history (`history/` files, `history~` documents in
 Firestore, or the `query_history` tables). A Kassandra older than 1.7.0 sharing the same storage does not know about
 read-only profiles and lets them write, so upgrade every instance that shares it.
+
+Upgrading from 1.7.0 changes nothing in the configuration.
 
 ### Environment variables
 
