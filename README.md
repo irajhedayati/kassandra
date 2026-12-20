@@ -93,18 +93,24 @@ Explore keyspaces and tables, inspect and modify data, run CQL, and manage Cassa
 | **Datacenter-aware Routing**     | Prefer a selected local DC and fall back to remote DCs when necessary.                 |
 | **DC Validation & Autocomplete** | Discover available datacenters and prevent invalid DC configuration.                   |
 | **Schema Browser**               | Search keyspaces and tables, see partition and clustering keys, and star favorites.    |
-| **Show CQL**                     | See a table's or keyspace's CREATE statements, laid out like `cqlsh DESCRIBE`.         |
+| **Show CQL**                     | See the CREATE statements of a table, view or keyspace, like `cqlsh DESCRIBE`.         |
 | **Create Keyspaces & Tables**    | Guided dialogs with validation, a live CQL preview, and built-in help.                 |
+| **Alter, Truncate & Drop**       | Change columns, options and replication; truncate or drop after typing the name.       |
+| **Materialized Views**           | Browse views like tables (read-only), with their base table and `WHERE` clause.        |
+| **Keyspace Panel**               | See replication, user-defined types, functions and aggregates, each with its CQL.      |
+| **Indexes**                      | List, create (secondary or SAI) and drop indexes; see when a filter needs one.         |
 | **Data Browser**                 | Page through rows, filter by column (including map keys and values), and sort.         |
 | **TTL & Write Time**             | See when each cell was written and when it expires; include them in copies and files.  |
 | **Copy Results**                 | Copy rows from the grid or the CQL results as MD, CSV, TSV, or JSON.                   |
 | **Export to a File**             | Download a whole table, a filtered view or a query's result as CSV, TSV, JSON, NDJSON. |
 | **Schema-aware CRUD**            | Insert, update, and delete rows through forms built from the table schema.             |
 | **Collection Editors**           | Edit map, list, and set columns entry by entry, with type-aware inputs.                |
+| **UDT & Tuple Editors**          | Edit user-defined types and tuples field by field, nested ones included.               |
 | **Prepared Statements**          | Values are always bound as parameters, never pasted into the CQL text.                 |
 | **CQL Editor**                   | Monaco editor with completion; run many statements with a per-statement report.        |
 | **Parametrized Queries**         | Use `:name` placeholders, bound as typed parameters.                                   |
 | **Consistency per Query**        | Run a query at another consistency or serial consistency without editing the profile.  |
+| **Query Tracing**                | Trace a run: the coordinator, duration and each step on every node, slow ones marked.  |
 | **Query History**                | Every run is kept per profile: search it, reopen a query with its parameters, save it. |
 | **Saved Queries**                | Save, reopen, and edit queries; share them with JSON export and import.                |
 | **CQL Formatting**               | Reformat a query for readability with one click.                                       |
@@ -222,7 +228,7 @@ The form auto-completes the field from the currently-connected cluster's DC list
 already connected to a cluster), so you don't have to memorize names. Programmatically, the list is also exposed at
 `GET /api/profiles/datacenters` while connected.
 
-See [docs/index.md](docs/index.md) for the user guide and the [v1.7.0 release notes](docs/release-notes/v1.7.0.md) for the latest changes.
+See [docs/index.md](docs/index.md) for the user guide and the [v1.8.0 release notes](docs/release-notes/v1.8.0.md) for the latest changes.
 
 ## Contributing
 
