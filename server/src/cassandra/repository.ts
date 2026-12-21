@@ -218,11 +218,12 @@ function normalizeValue(value: unknown): CqlValue {
     return Array.from(value).map(normalizeValue);
   }
 
-  // Map → plain object
+  // Map → plain object, keys written like values (a timestamp as ISO, a blob as hex, a frozen collection as JSON)
   if (value instanceof Map) {
     const obj: Record<string, CqlValue> = {};
     for (const [k, v] of value) {
-      obj[String(k)] = normalizeValue(v);
+      const key = normalizeValue(k);
+      obj[typeof key === 'string' ? key : JSON.stringify(key)] = normalizeValue(v);
     }
     return obj;
   }

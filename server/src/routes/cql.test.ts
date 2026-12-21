@@ -159,6 +159,14 @@ describe('POST /api/cql consistency', () => {
     expect(json.rows).toEqual([{ pair: [1, "it's"], home: { street: 'Main', geo: [1.5, 2.5] } }]);
   });
 
+  it('returns timestamp, blob and collection map keys as the values would be', async () => {
+    execute.mockResolvedValueOnce({
+      rows: [{ m: new Map<unknown, number>([[new Date('2026-12-20T08:30:00Z'), 1], [Buffer.from('cafe', 'hex'), 2], [[1, 2], 3]]) }],
+    });
+    const { json } = await cql({ query: 'SELECT m FROM ks.t' });
+    expect(json.rows).toEqual([{ m: { '2026-12-20T08:30:00.000Z': 1, cafe: 2, '[1,2]': 3 } }]);
+  });
+
   it('refuses an unknown consistency level with 400, running nothing', async () => {
     const { status, json } = await cql({ query: 'SELECT * FROM ks.t', consistency: 'quorum' });
 

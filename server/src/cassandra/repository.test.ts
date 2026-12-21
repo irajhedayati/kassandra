@@ -377,6 +377,29 @@ describe('CassandraRepository.readRows', () => {
     ]);
   });
 
+  it('writes map keys the way it writes values, so they can be sent back', async () => {
+    const client = fakeClient({
+      rows: [
+        {
+          id: ID,
+          by_time: new Map([[new Date('2026-12-20T08:30:00Z'), 'build']]),
+          by_blob: new Map([[Buffer.from('cafe', 'hex'), 1]]),
+          by_list: new Map([[[1, 2], 'pair']]),
+        },
+      ],
+    });
+    const result = await new CassandraRepository(client).readRows(makeSchema(), { pageSize: 25, pagingState: null, filters: [] });
+
+    expect(result.rows).toEqual([
+      {
+        id: ID,
+        by_time: { '2026-12-20T08:30:00.000Z': 'build' },
+        by_blob: { cafe: 1 },
+        by_list: { '[1,2]': 'pair' },
+      },
+    ]);
+  });
+
   it('decodes an incoming base64 paging state back into a Buffer for the driver', async () => {
     const client = fakeClient({ rows: [] });
     const repo = new CassandraRepository(client);

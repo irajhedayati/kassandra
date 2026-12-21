@@ -377,9 +377,11 @@ function normalizeValue(v: unknown): Row[string] {
   // A tuple as the array of its elements; its toString() drops the quotes.
   if (v instanceof types.Tuple) return v.elements.map((x: unknown) => normalizeValue(x));
   if (v instanceof Map) {
+    // Keys are written like values (a timestamp as ISO, a blob as hex, a frozen collection as JSON).
     const obj: Record<string, Row[string]> = {};
     for (const [mk, mv] of v.entries()) {
-      obj[String(mk)] = normalizeValue(mv);
+      const key = normalizeValue(mk);
+      obj[typeof key === 'string' ? key : JSON.stringify(key)] = normalizeValue(mv);
     }
     return obj;
   }
