@@ -344,3 +344,23 @@ VALUES (
 * Demonstrating filtering by partition key
 * Showing descending clustering order
 * Extended CQL mode
+
+
+## Materialized View 1: `users_by_country`
+
+> [!WARNING]
+> **Enable materialized views.** If materialized views are not enabled, you get the following message:
+> ```
+> Materialized views are disabled. Enable in cassandra.yaml to use.
+> ```
+> It is already enabled if you use the Docker Compose option.
+
+```sql
+CREATE MATERIALIZED VIEW demo_shop.users_by_country AS
+    SELECT user_id, country, full_name, email, created_at, phone_numbers, profile
+    FROM demo_shop.users
+    WHERE country IS NOT NULL AND user_id IS NOT NULL
+    PRIMARY KEY ((country), user_id)
+    WITH CLUSTERING ORDER BY (user_id ASC)
+    AND comment = 'Users partitioned by country (demo)';
+```
