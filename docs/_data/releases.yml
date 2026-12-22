@@ -2,8 +2,8 @@
 # Add an entry per release; the notes live in docs/release-notes/<version>.md.
 # Set `released: true` once the GitHub release exists so the GitHub link appears.
 - version: v1.8.0
-  date: Upcoming
-  released: false
+  date: 2026-12-22
+  released: true
 - version: v1.7.0
   date: 2026-12-15
   released: true
