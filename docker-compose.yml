@@ -8,7 +8,7 @@
 #   docker compose --profile firestore up --build   Firestore emulator (started for you)
 #
 # Then open http://localhost:8501 and create a connection with host "cassandra" and
-# port 9042 (no authentication, no SSL).
+# port 9042 (no authentication, no SSL). Materialized views are enabled.
 #
 # Persistence. By default everything is temporary: it lives in memory (tmpfs) and is gone
 # after `docker compose down`. To keep it, point a variable at a local folder (absolute
@@ -37,6 +37,17 @@ x-kassandra: &kassandra
 services:
   cassandra:
     image: cassandra:5
+    # Materialized views are experimental and off by default since Cassandra 4.0; turn
+    # them on so they can be tried out, then start Cassandra as the image normally does.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        conf=/etc/cassandra/cassandra.yaml
+        sed -i 's/^materialized_views_enabled:.*/materialized_views_enabled: true/' "$$conf"
+        grep -q '^materialized_views_enabled: true' "$$conf" \
+          || { echo "materialized_views_enabled not found in $$conf" >&2; exit 1; }
+        exec docker-entrypoint.sh cassandra -f
     environment:
       MAX_HEAP_SIZE: 1G
       HEAP_NEWSIZE: 256M

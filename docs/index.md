@@ -126,7 +126,8 @@ docker compose --profile firestore up --build   # Firestore emulator, started fo
 
 Open [http://localhost:8501](http://localhost:8501) and create a connection with host `cassandra` and port `9042` (the
 service name resolves inside the Compose network; no authentication or SSL). Cassandra can take a minute to become
-healthy before Kassandra starts. The backend is preconfigured by the profile (so it is fixed on the Configuration page).
+healthy before Kassandra starts. Its materialized views are turned on (`materialized_views_enabled: true`; they are off
+by default since Cassandra 4.0). The backend is preconfigured by the profile (so it is fixed on the Configuration page).
 
 By default, Kassandra's configuration and the PostgreSQL/MySQL data are temporary (tmpfs) and gone after
 `docker compose down`. To keep them, point `KASSANDRA_DATA` (JSON files, SQLite file), `POSTGRES_DATA` or `MYSQL_DATA`
@@ -301,9 +302,17 @@ When a keyspace has materialized views, the table selector lists them under **Vi
 **Tables** (and reads *Select table or view*). Open a view like a table: the grid, filters, paging, **Copy** and
 **Export** work the same, and a small *view* badge follows its name in the top bar.
 
+<img src="images/views_list.png" alt="The table selector with the keyspace's tables and views" width="275" />
+
 Views are read-only: Cassandra keeps each one in sync with its base table, so rows are inserted, edited and deleted in
 the base table. A view has no **Insert Record** tab, and its row details have no **Edit** or **Delete**. In
 [Table Info](#6-table-info), a view shows its base table, as a link that opens it, and its `WHERE` clause.
+
+![A materialized view in the data browser, with no Insert Record tab](images/materialized_view_browser.png)
+
+Since Cassandra 4.0, creating views is off by default: set `materialized_views_enabled: true` in `cassandra.yaml`
+(`enable_materialized_views` in 4.0), or `CREATE MATERIALIZED VIEW` fails with *Materialized views are disabled*. Views
+that already exist can be browsed either way.
 
 #### Keyspace panel
 
@@ -320,6 +329,8 @@ Each type, function and aggregate has **Show CQL** (its `CREATE` statement) and 
 the whole keyspace. Sections without objects say so. Unless the profile is read-only or the keyspace is one of
 Cassandra's own, the panel also has **Alter keyspace** and **Drop keyspace** (see
 [Changing and dropping keyspaces and tables](#changing-and-dropping-keyspaces-and-tables)).
+
+![The keyspace panel, opened from the ⓘ button next to the keyspace](images/keyspace_panel.png)
 
 ![Data Browser with column filters and pagination](data_browser.png)
 
@@ -360,6 +371,8 @@ Cassandra's own, the panel also has **Alter keyspace** and **Drop keyspace** (se
 - **Refresh**: The button above the grid reloads the current page and its schema and metadata.
 - **Selection**: Click a row to open its details' dialog. Primary and clustering key columns are marked `(pk)` and `(ck)`
   in the grid.
+
+![The ALLOW FILTERING note above the grid, with a Create index shortcut](images/allow_filtering_explained.png)
 
 ![TTL / write time checked: the write time and TTL under each cell](images/show-ttl1.png)
 
@@ -614,6 +627,8 @@ writes on the cluster, so the switch starts off in every new editor.
   waits a few seconds; if the trace is still being written, it says *Trace not ready yet*: click **Retry** a moment
   later. Traces are kept for 24 hours.
 
+![Enable Tracing, the Trace link in the execution report, and the trace under the results](images/query_tracing.png)
+
 #### Parameters
 
 Write named placeholders as `:name` instead of pasting values into the query:
@@ -733,6 +748,8 @@ table already has settings, they are replaced only after you confirm.
 Next to **Show CQL**, **Alter table**, **Truncate** and **Drop table** change the table (see
 [Changing and dropping keyspaces and tables](#changing-and-dropping-keyspaces-and-tables)); they are not offered for
 read-only profiles, views or system keyspaces.
+
+![Table Info: Truncate, Drop table, Create index, and the table's indexes and views](images/indexes_views_table_info.png)
 
 #### Indexes
 
